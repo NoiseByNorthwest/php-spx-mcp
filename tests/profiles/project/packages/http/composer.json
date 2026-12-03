@@ -1,0 +1,17 @@
+{
+    "name": "spx-fixture/http",
+    "version": "2.1.0",
+    "description": "HTTP client",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "spx-fixture/event": "^1.0",
+        "spx-fixture/http-message": "^1.0",
+        "spx-fixture/log": "^1.4"
+    },
+    "autoload": {
+        "psr-4": {
+            "SpxFixture\\Http\\": "src/"
+        }
+    }
+}

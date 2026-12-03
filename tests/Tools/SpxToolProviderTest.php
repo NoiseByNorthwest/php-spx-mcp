@@ -8,6 +8,7 @@ use NoiseByNorthwest\SpxMcp\CallGraphAggregator;
 use NoiseByNorthwest\SpxMcp\SpxReportStore;
 use NoiseByNorthwest\SpxMcp\SystemClock;
 use NoiseByNorthwest\SpxMcp\Tools\SpxToolProvider;
+use PhpMcp\Schema\Content\TextContent;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
@@ -19,8 +20,8 @@ use Psr\Log\NullLogger;
  */
 class SpxToolProviderTest extends TestCase
 {
-    private const GZ_REPORT_KEY = 'spx-full-20260605_200325-f4b095657445-4367-1804289383';
-    private const ZST_REPORT_KEY = 'spx-full-20260605_200250-8f741391b71b-4436-1804289383';
+    private const GZ_REPORT_KEY = 'spx-full-20261203_000145-claude-spx-25572-1804289383';
+    private const ZST_REPORT_KEY = 'spx-full-20261203_000135-claude-spx-25552-1804289383';
 
     private static string $fixturesDir;
 
@@ -35,20 +36,20 @@ class SpxToolProviderTest extends TestCase
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
                 [
                     'key'          => self::ZST_REPORT_KEY,
-                    'timestamp'    => 1780689770,
+                    'timestamp'    => 1796256095,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 1308999,
+                    'wall_time_ms' => 62,
                 ],
             ],
-            self::makeProvider()->findReports(),
+            self::decode(self::makeProvider()->findReports()),
         );
     }
 
@@ -58,20 +59,20 @@ class SpxToolProviderTest extends TestCase
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
                 [
                     'key'          => self::ZST_REPORT_KEY,
-                    'timestamp'    => 1780689770,
+                    'timestamp'    => 1796256095,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 1308999,
+                    'wall_time_ms' => 62,
                 ],
             ],
-            self::makeProvider()->findReports(query: 'composer install'),
+            self::decode(self::makeProvider()->findReports(query: 'composer install')),
         );
     }
 
@@ -81,20 +82,20 @@ class SpxToolProviderTest extends TestCase
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
                 [
                     'key'          => self::ZST_REPORT_KEY,
-                    'timestamp'    => 1780689770,
+                    'timestamp'    => 1796256095,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 1308999,
+                    'wall_time_ms' => 62,
                 ],
             ],
-            self::makeProvider()->findReports(query: '*--no-progress'),
+            self::decode(self::makeProvider()->findReports(query: '*--no-progress')),
         );
     }
 
@@ -102,41 +103,41 @@ class SpxToolProviderTest extends TestCase
     {
         self::assertSame(
             [],
-            self::makeProvider()->findReports(query: 'nonexistent-route'),
+            self::decode(self::makeProvider()->findReports(query: 'nonexistent-route')),
         );
     }
 
     public function testFindReportsFiltersBySinceTimestamp(): void
     {
-        // 1780689780 sits between ZST (@1780689770) and GZ (@1780689805)
+        // 1796256100 sits between ZST (@1796256095) and GZ (@1796256105)
         self::assertSame(
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
             ],
-            self::makeProvider()->findReports(since_timestamp: 1780689780),
+            self::decode(self::makeProvider()->findReports(since_timestamp: 1796256100)),
         );
     }
 
     public function testFindReportsFiltersByMinWallTime(): void
     {
-        // 1100000 sits between GZ (926457) and ZST (1308999)
+        // 66 sits between ZST (62) and GZ (71)
         self::assertSame(
             [
                 [
-                    'key'          => self::ZST_REPORT_KEY,
-                    'timestamp'    => 1780689770,
+                    'key'          => self::GZ_REPORT_KEY,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 1308999,
+                    'wall_time_ms' => 71,
                 ],
             ],
-            self::makeProvider()->findReports(min_wall_time_ms: 1100000),
+            self::decode(self::makeProvider()->findReports(min_wall_time_ms: 66)),
         );
     }
 
@@ -146,59 +147,59 @@ class SpxToolProviderTest extends TestCase
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
             ],
-            self::makeProvider()->findReports(limit: 1),
+            self::decode(self::makeProvider()->findReports(limit: 1)),
         );
     }
 
     public function testFindReportsResolvesWithinLastSecondsAgainstInjectedClock(): void
     {
-        // freeze "now" 100s after the most recent report (GZ @1780689805)
+        // freeze "now" 100s after the most recent report (GZ @1796256105)
         $clock = new class implements ClockInterface {
             public function now(): \DateTimeImmutable
             {
-                return new \DateTimeImmutable('@1780689905');
+                return new \DateTimeImmutable('@1796256205');
             }
         };
         $toolProvider = self::makeProvider(clock: $clock);
 
-        // 120s reaches back to GZ (100s ago) but not ZST (135s ago)
+        // 105s reaches back to GZ (100s ago) but not ZST (110s ago)
         self::assertSame(
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
             ],
-            $toolProvider->findReports(within_last_seconds: 120),
+            self::decode($toolProvider->findReports(within_last_seconds: 105)),
         );
 
         self::assertSame(
             [
                 [
                     'key'          => self::GZ_REPORT_KEY,
-                    'timestamp'    => 1780689805,
+                    'timestamp'    => 1796256105,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 926457,
+                    'wall_time_ms' => 71,
                 ],
                 [
                     'key'          => self::ZST_REPORT_KEY,
-                    'timestamp'    => 1780689770,
+                    'timestamp'    => 1796256095,
                     'descriptor'   => '/usr/local/bin/composer install '
                         . '--no-interaction --no-progress',
-                    'wall_time_ms' => 1308999,
+                    'wall_time_ms' => 62,
                 ],
             ],
-            $toolProvider->findReports(within_last_seconds: 1000),
+            self::decode($toolProvider->findReports(within_last_seconds: 1000)),
         );
     }
 
@@ -223,24 +224,24 @@ class SpxToolProviderTest extends TestCase
     public function testFindReportsReturnsEmptyWhenNoCompleteReport(array $files): void
     {
         self::withTempDir($files, function (string $dir): void {
-            self::assertSame([], self::makeProvider($dir)->findReports());
+            self::assertSame([], self::decode(self::makeProvider($dir)->findReports()));
         });
     }
 
     public function testGetReportMetadataReturnsFullSidecarJson(): void
     {
-        $metadata = self::makeProvider()->getReportMetadata(
+        $metadata = self::makeStore()->getReportMetadata(
             self::GZ_REPORT_KEY,
         );
 
         self::assertSame(
             [
                 'key'                   => self::GZ_REPORT_KEY,
-                'exec_ts'               => 1780689805,
-                'host_name'             => 'f4b095657445',
-                'process_pid'           => 4367,
+                'exec_ts'               => 1796256105,
+                'host_name'             => 'claude-spx',
+                'process_pid'           => 25572,
                 'process_tid'           => 0,
-                'process_pwd'           => '/app',
+                'process_pwd'           => '/tmp/tmp.grw2wS5ItK/project',
                 'cli'                   => 1,
                 'cli_command_line'      => '/usr/local/bin/composer install'
                     . ' --no-interaction --no-progress',
@@ -248,11 +249,12 @@ class SpxToolProviderTest extends TestCase
                 'http_method'           => 'n/a',
                 'http_host'             => 'n/a',
                 'custom_metadata_str'   => null,
-                'wall_time_ms'          => 926457,
-                'peak_memory_usage'     => 17003848,
-                'called_function_count' => 1796,
-                'call_count'            => 500617,
-                'recorded_call_count'   => 500617,
+                'wall_time_ms'          => 71,
+                'peak_memory_usage'     => 17782624,
+                'called_function_count' => 1589,
+                'call_count'            => 89417,
+                'recorded_call_count'   => 89417,
+                'sampling_period_us'    => 0,
                 'enabled_metrics'       => ['wt', 'zm'],
             ],
             $metadata,
@@ -291,7 +293,7 @@ class SpxToolProviderTest extends TestCase
         $this->expectException($exception);
         $this->expectExceptionMessageMatches($messagePattern);
 
-        self::makeProvider()->getReportMetadata($key);
+        self::makeStore()->getReportMetadata($key);
     }
 
     /**
@@ -310,81 +312,213 @@ class SpxToolProviderTest extends TestCase
                 0.0005,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
                         'name' => 'root',
-                        'value' => 0,
+                        'value' => 71782043,
                         'calls' => 0,
                         'children' => [
                             [
                                 'name' => '/usr/local/bin/composer',
-                                'value' => 925452923,
+                                'value' => 70773325,
                                 'calls' => 1,
                                 'file' => '/usr/local/bin/composer',
                                 'lineNumber' => 1,
                                 'children' => [
                                     [
                                         'name' => 'phar:///usr/local/bin/composer/bin/composer',
-                                        'value' => 919322680,
+                                        'value' => 61637184,
                                         'calls' => 1,
                                         'file' => 'phar:///usr/local/bin/composer/bin/composer',
                                         'lineNumber' => 1,
                                         'children' => [
                                             [
                                                 'name' => 'Composer\\Console\\Application::run',
-                                                'value' => 916511060,
+                                                'value' => 57105683,
                                                 'calls' => 1,
                                                 'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                                'lineNumber' => 135,
+                                                'lineNumber' => 136,
                                                 'children' => [
                                                     [
                                                         'name' => 'Symfony\\Component\\Console\\Application::run',
-                                                        'value' => 915697418,
+                                                        'value' => 56007218,
                                                         'calls' => 1,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/symfony/console/Application.php',
                                                         'lineNumber' => 137,
                                                         'children' => [],
                                                     ],
+                                                    [
+                                                        'name' => 'Composer\\Factory::createOutput',
+                                                        'value' => 613352,
+                                                        'calls' => 1,
+                                                        'file' => 'phar:///usr/local/bin/composer/src/Composer/Factory.php',
+                                                        'lineNumber' => 261,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 480021,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
                                                 ],
                                             ],
                                             [
-                                                'name' => 'Composer\\Autoload\\ClassLoader::loadClass',
-                                                'value' => 1381281,
+                                                'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                'value' => 2241466,
                                                 'calls' => 4,
                                                 'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
-                                                'lineNumber' => 423,
+                                                'lineNumber' => 575,
+                                                'via' => [
+                                                    'Composer\\Autoload\\ClassLoader::loadClass',
+                                                ],
+                                                'children' => [
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 1528560,
+                                                        'calls' => 4,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 670420,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'name' => 'phar:///usr/local/bin/composer/vendor/autoload.php',
+                                                'value' => 1402535,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/autoload.php',
+                                                'lineNumber' => 1,
+                                                'via' => [
+                                                    'phar:///usr/local/bin/composer/src/bootstrap.php',
+                                                    'includeIfExists',
+                                                ],
+                                                'children' => [
+                                                    [
+                                                        'name' => 'ComposerAutoloaderInitComposerPhar1795511658::getLoader',
+                                                        'value' => 1332933,
+                                                        'calls' => 1,
+                                                        'file' => 'phar:///usr/local/bin/composer/vendor/composer/autoload_real.php',
+                                                        'lineNumber' => 19,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 59510,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'children' => [],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'name' => 'Composer\\Console\\Application::__construct',
+                                                'value' => 506430,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
+                                                'lineNumber' => 92,
                                                 'children' => [
                                                     [
                                                         'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
-                                                        'value' => 1364271,
-                                                        'calls' => 4,
+                                                        'value' => 395706,
+                                                        'calls' => 3,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
                                                         'lineNumber' => 575,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 71400,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Symfony\\Component\\Console\\Application::__construct',
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
                                                         'children' => [],
                                                     ],
                                                 ],
                                             ],
                                             [
-                                                'name' => 'phar:///usr/local/bin/composer/src/bootstrap.php',
-                                                'value' => 887644,
+                                                'name' => 'Composer\\XdebugHandler\\XdebugHandler::__construct',
+                                                'value' => 220556,
                                                 'calls' => 1,
-                                                'file' => 'phar:///usr/local/bin/composer/src/bootstrap.php',
-                                                'lineNumber' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/xdebug-handler/src/XdebugHandler.php',
+                                                'lineNumber' => 84,
                                                 'children' => [
                                                     [
-                                                        'name' => 'includeIfExists',
-                                                        'value' => 884722,
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 116170,
                                                         'calls' => 1,
-                                                        'file' => 'phar:///usr/local/bin/composer/src/bootstrap.php',
-                                                        'lineNumber' => 15,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 61160,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Composer\\XdebugHandler\\Status::__construct',
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
                                                         'children' => [],
                                                     ],
                                                 ],
+                                            ],
+                                            [
+                                                'name' => '::zend_compile_file',
+                                                'value' => 41520,
+                                                'calls' => 1,
+                                                'file' => '',
+                                                'lineNumber' => 0,
+                                                'children' => [],
                                             ],
                                         ],
                                     ],
                                     [
                                         'name' => 'Phar::mapPhar',
-                                        'value' => 6003441,
+                                        'value' => 8939571,
+                                        'calls' => 1,
+                                        'file' => '',
+                                        'lineNumber' => 0,
+                                        'children' => [],
+                                    ],
+                                    [
+                                        'name' => '::zend_compile_file',
+                                        'value' => 171190,
                                         'calls' => 1,
                                         'file' => '',
                                         'lineNumber' => 0,
@@ -394,7 +528,15 @@ class SpxToolProviderTest extends TestCase
                             ],
                             [
                                 'name' => '::zend_compile_file',
-                                'value' => 744061,
+                                'value' => 770730,
+                                'calls' => 1,
+                                'file' => '',
+                                'lineNumber' => 0,
+                                'children' => [],
+                            ],
+                            [
+                                'name' => '::php_request_shutdown',
+                                'value' => 237988,
                                 'calls' => 1,
                                 'file' => '',
                                 'lineNumber' => 0,
@@ -409,55 +551,194 @@ class SpxToolProviderTest extends TestCase
                 0.001,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
                         'name' => 'root',
-                        'value' => 0,
+                        'value' => 71782043,
                         'calls' => 0,
                         'children' => [
                             [
                                 'name' => '/usr/local/bin/composer',
-                                'value' => 925452923,
+                                'value' => 70773325,
                                 'calls' => 1,
                                 'file' => '/usr/local/bin/composer',
                                 'lineNumber' => 1,
                                 'children' => [
                                     [
                                         'name' => 'phar:///usr/local/bin/composer/bin/composer',
-                                        'value' => 919322680,
+                                        'value' => 61637184,
                                         'calls' => 1,
                                         'file' => 'phar:///usr/local/bin/composer/bin/composer',
                                         'lineNumber' => 1,
                                         'children' => [
                                             [
                                                 'name' => 'Composer\\Console\\Application::run',
-                                                'value' => 916511060,
+                                                'value' => 57105683,
                                                 'calls' => 1,
                                                 'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                                'lineNumber' => 135,
+                                                'lineNumber' => 136,
                                                 'children' => [
                                                     [
                                                         'name' => 'Symfony\\Component\\Console\\Application::run',
-                                                        'value' => 915697418,
+                                                        'value' => 56007218,
                                                         'calls' => 1,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/symfony/console/Application.php',
                                                         'lineNumber' => 137,
                                                         'children' => [],
                                                     ],
+                                                    [
+                                                        'name' => 'Composer\\Factory::createOutput',
+                                                        'value' => 613352,
+                                                        'calls' => 1,
+                                                        'file' => 'phar:///usr/local/bin/composer/src/Composer/Factory.php',
+                                                        'lineNumber' => 261,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 480021,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
                                                 ],
                                             ],
                                             [
-                                                'name' => 'Composer\\Autoload\\ClassLoader::loadClass',
-                                                'value' => 1381281,
+                                                'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                'value' => 2241466,
                                                 'calls' => 4,
                                                 'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
-                                                'lineNumber' => 423,
+                                                'lineNumber' => 575,
+                                                'via' => [
+                                                    'Composer\\Autoload\\ClassLoader::loadClass',
+                                                ],
+                                                'children' => [
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 1528560,
+                                                        'calls' => 4,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 670420,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'name' => 'ComposerAutoloaderInitComposerPhar1795511658::getLoader',
+                                                'value' => 1332933,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/autoload_real.php',
+                                                'lineNumber' => 19,
+                                                'via' => [
+                                                    'phar:///usr/local/bin/composer/src/bootstrap.php',
+                                                    'includeIfExists',
+                                                    'phar:///usr/local/bin/composer/vendor/autoload.php',
+                                                ],
+                                                'children' => [
+                                                    [
+                                                        'name' => '{closure:ComposerAutoloaderInitComposerPhar1795511658::getLoader():35}',
+                                                        'value' => 894117,
+                                                        'calls' => 11,
+                                                        'file' => 'phar:///usr/local/bin/composer/vendor/composer/autoload_real.php',
+                                                        'lineNumber' => 35,
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 265920,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'ComposerAutoloaderInitComposerPhar1795511658::loadClassLoader',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 98390,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'children' => [],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'name' => 'Composer\\Console\\Application::__construct',
+                                                'value' => 506430,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
+                                                'lineNumber' => 92,
                                                 'children' => [
                                                     [
                                                         'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
-                                                        'value' => 1364271,
-                                                        'calls' => 4,
+                                                        'value' => 395706,
+                                                        'calls' => 3,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
                                                         'lineNumber' => 575,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        'value' => 72116,
+                                                        'calls' => 1,
+                                                        'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
+                                                        'lineNumber' => 575,
+                                                        'via' => [
+                                                            'Symfony\\Component\\Console\\Application::__construct',
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'name' => 'Composer\\XdebugHandler\\XdebugHandler::__construct',
+                                                'value' => 220556,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/xdebug-handler/src/XdebugHandler.php',
+                                                'lineNumber' => 84,
+                                                'children' => [
+                                                    [
+                                                        'name' => '::zend_compile_file',
+                                                        'value' => 116170,
+                                                        'calls' => 1,
+                                                        'file' => '',
+                                                        'lineNumber' => 0,
+                                                        'via' => [
+                                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                        ],
+                                                        'children' => [],
+                                                    ],
+                                                    [
+                                                        'name' => 'Composer\\XdebugHandler\\Status::__construct',
+                                                        'value' => 80226,
+                                                        'calls' => 1,
+                                                        'file' => 'phar:///usr/local/bin/composer/vendor/composer/xdebug-handler/src/Status.php',
+                                                        'lineNumber' => 56,
                                                         'children' => [],
                                                     ],
                                                 ],
@@ -466,13 +747,37 @@ class SpxToolProviderTest extends TestCase
                                     ],
                                     [
                                         'name' => 'Phar::mapPhar',
-                                        'value' => 6003441,
+                                        'value' => 8939571,
+                                        'calls' => 1,
+                                        'file' => '',
+                                        'lineNumber' => 0,
+                                        'children' => [],
+                                    ],
+                                    [
+                                        'name' => '::zend_compile_file',
+                                        'value' => 171190,
                                         'calls' => 1,
                                         'file' => '',
                                         'lineNumber' => 0,
                                         'children' => [],
                                     ],
                                 ],
+                            ],
+                            [
+                                'name' => '::zend_compile_file',
+                                'value' => 770730,
+                                'calls' => 1,
+                                'file' => '',
+                                'lineNumber' => 0,
+                                'children' => [],
+                            ],
+                            [
+                                'name' => '::php_request_shutdown',
+                                'value' => 237988,
+                                'calls' => 1,
+                                'file' => '',
+                                'lineNumber' => 0,
+                                'children' => [],
                             ],
                         ],
                     ],
@@ -483,35 +788,36 @@ class SpxToolProviderTest extends TestCase
                 0.01,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
                         'name' => 'root',
-                        'value' => 0,
+                        'value' => 71782043,
                         'calls' => 0,
                         'children' => [
                             [
                                 'name' => '/usr/local/bin/composer',
-                                'value' => 925452923,
+                                'value' => 70773325,
                                 'calls' => 1,
                                 'file' => '/usr/local/bin/composer',
                                 'lineNumber' => 1,
                                 'children' => [
                                     [
                                         'name' => 'phar:///usr/local/bin/composer/bin/composer',
-                                        'value' => 919322680,
+                                        'value' => 61637184,
                                         'calls' => 1,
                                         'file' => 'phar:///usr/local/bin/composer/bin/composer',
                                         'lineNumber' => 1,
                                         'children' => [
                                             [
                                                 'name' => 'Composer\\Console\\Application::run',
-                                                'value' => 916511060,
+                                                'value' => 57105683,
                                                 'calls' => 1,
                                                 'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                                'lineNumber' => 135,
+                                                'lineNumber' => 136,
                                                 'children' => [
                                                     [
                                                         'name' => 'Symfony\\Component\\Console\\Application::run',
-                                                        'value' => 915697418,
+                                                        'value' => 56007218,
                                                         'calls' => 1,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/symfony/console/Application.php',
                                                         'lineNumber' => 137,
@@ -519,9 +825,51 @@ class SpxToolProviderTest extends TestCase
                                                     ],
                                                 ],
                                             ],
+                                            [
+                                                'name' => '::zend_compile_file',
+                                                'value' => 1528560,
+                                                'calls' => 4,
+                                                'file' => '',
+                                                'lineNumber' => 0,
+                                                'via' => [
+                                                    'Composer\\Autoload\\ClassLoader::loadClass',
+                                                    '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                ],
+                                                'children' => [],
+                                            ],
+                                            [
+                                                'name' => '{closure:ComposerAutoloaderInitComposerPhar1795511658::getLoader():35}',
+                                                'value' => 894117,
+                                                'calls' => 11,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/autoload_real.php',
+                                                'lineNumber' => 35,
+                                                'via' => [
+                                                    'phar:///usr/local/bin/composer/src/bootstrap.php',
+                                                    'includeIfExists',
+                                                    'phar:///usr/local/bin/composer/vendor/autoload.php',
+                                                    'ComposerAutoloaderInitComposerPhar1795511658::getLoader',
+                                                ],
+                                                'children' => [],
+                                            ],
                                         ],
                                     ],
+                                    [
+                                        'name' => 'Phar::mapPhar',
+                                        'value' => 8939571,
+                                        'calls' => 1,
+                                        'file' => '',
+                                        'lineNumber' => 0,
+                                        'children' => [],
+                                    ],
                                 ],
+                            ],
+                            [
+                                'name' => '::zend_compile_file',
+                                'value' => 770730,
+                                'calls' => 1,
+                                'file' => '',
+                                'lineNumber' => 0,
+                                'children' => [],
                             ],
                         ],
                     ],
@@ -532,35 +880,36 @@ class SpxToolProviderTest extends TestCase
                 0.01,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
                         'name' => 'root',
-                        'value' => 0,
+                        'value' => 62546266,
                         'calls' => 0,
                         'children' => [
                             [
                                 'name' => '/usr/local/bin/composer',
-                                'value' => 1308016341,
+                                'value' => 61723202,
                                 'calls' => 1,
                                 'file' => '/usr/local/bin/composer',
                                 'lineNumber' => 1,
                                 'children' => [
                                     [
                                         'name' => 'phar:///usr/local/bin/composer/bin/composer',
-                                        'value' => 1301855493,
+                                        'value' => 54838496,
                                         'calls' => 1,
                                         'file' => 'phar:///usr/local/bin/composer/bin/composer',
                                         'lineNumber' => 1,
                                         'children' => [
                                             [
                                                 'name' => 'Composer\\Console\\Application::run',
-                                                'value' => 1299063268,
+                                                'value' => 51560246,
                                                 'calls' => 1,
                                                 'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                                'lineNumber' => 135,
+                                                'lineNumber' => 136,
                                                 'children' => [
                                                     [
                                                         'name' => 'Symfony\\Component\\Console\\Application::run',
-                                                        'value' => 1298251379,
+                                                        'value' => 50575176,
                                                         'calls' => 1,
                                                         'file' => 'phar:///usr/local/bin/composer/vendor/symfony/console/Application.php',
                                                         'lineNumber' => 137,
@@ -568,9 +917,50 @@ class SpxToolProviderTest extends TestCase
                                                     ],
                                                 ],
                                             ],
+                                            [
+                                                'name' => '::zend_compile_file',
+                                                'value' => 1053632,
+                                                'calls' => 4,
+                                                'file' => '',
+                                                'lineNumber' => 0,
+                                                'via' => [
+                                                    'Composer\\Autoload\\ClassLoader::loadClass',
+                                                    '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
+                                                ],
+                                                'children' => [],
+                                            ],
+                                            [
+                                                'name' => 'ComposerAutoloaderInitComposerPhar1795511658::getLoader',
+                                                'value' => 869923,
+                                                'calls' => 1,
+                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/autoload_real.php',
+                                                'lineNumber' => 19,
+                                                'via' => [
+                                                    'phar:///usr/local/bin/composer/src/bootstrap.php',
+                                                    'includeIfExists',
+                                                    'phar:///usr/local/bin/composer/vendor/autoload.php',
+                                                ],
+                                                'children' => [],
+                                            ],
                                         ],
                                     ],
+                                    [
+                                        'name' => 'Phar::mapPhar',
+                                        'value' => 6736618,
+                                        'calls' => 1,
+                                        'file' => '',
+                                        'lineNumber' => 0,
+                                        'children' => [],
+                                    ],
                                 ],
+                            ],
+                            [
+                                'name' => '::zend_compile_file',
+                                'value' => 680029,
+                                'calls' => 1,
+                                'file' => '',
+                                'lineNumber' => 0,
+                                'children' => [],
                             ],
                         ],
                     ],
@@ -589,7 +979,9 @@ class SpxToolProviderTest extends TestCase
         float $pruningRelativeThreshold,
         array $expectedResult,
     ): void {
-        $result = self::makeProvider()->getAggregatedCallGraph(
+        self::skipIfUnreadable($reportKey);
+
+        $result = self::makeAggregator()->getAggregatedCallGraph(
             $reportKey,
             'wt',
             $pruningRelativeThreshold,
@@ -621,63 +1013,51 @@ class SpxToolProviderTest extends TestCase
                 ],
                 [
                     'metric' => 'wt',
-                    'root' =>  [
+                    'unit' => 'ns',
+                    'root' => [
                         'name' => 'Composer\\Autoload\\ClassLoader::loadClass',
-                        'value' => 1381281,
+                        'value' => 2269074,
                         'calls' => 4,
                         'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
                         'lineNumber' => 423,
-                        'children' =>  [
+                        'children' => [
                             [
                                 'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
-                                'value' => 1364271,
+                                'value' => 2241466,
                                 'calls' => 4,
                                 'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
                                 'lineNumber' => 575,
-                                'children' =>  [
+                                'children' => [
                                     [
                                         'name' => '::zend_compile_file',
-                                        'value' => 835337,
+                                        'value' => 1528560,
                                         'calls' => 4,
                                         'file' => '',
                                         'lineNumber' => 0,
-                                        'children' =>  [],
+                                        'children' => [],
                                     ],
                                     [
-                                        'name' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                        'value' => 524530,
+                                        'name' => '::zend_compile_file',
+                                        'value' => 670420,
                                         'calls' => 1,
-                                        'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                        'lineNumber' => 1,
-                                        'children' =>  [
-                                            [
-                                                'name' => 'Composer\\Autoload\\ClassLoader::loadClass',
-                                                'value' => 521708,
-                                                'calls' => 1,
-                                                'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
-                                                'lineNumber' => 423,
-                                                'children' =>  [
-                                                    [
-                                                        'name' => '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
-                                                        'value' => 518968,
-                                                        'calls' => 1,
-                                                        'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
-                                                        'lineNumber' => 575,
-                                                        'children' =>  [],
-                                                    ],
-                                                ],
-                                            ],
+                                        'file' => '',
+                                        'lineNumber' => 0,
+                                        'via' => [
+                                            'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
+                                            'Composer\\Autoload\\ClassLoader::loadClass',
+                                            '{closure:Composer\\Autoload\\ClassLoader::initializeIncludeClosure():575}',
                                         ],
+                                        'children' => [],
                                     ],
                                 ],
                             ],
                             [
                                 'name' => 'Composer\\Autoload\\ClassLoader::findFile',
-                                'value' => 15094,
+                                'value' => 24880,
                                 'calls' => 4,
                                 'file' => 'phar:///usr/local/bin/composer/vendor/composer/ClassLoader.php',
                                 'lineNumber' => 442,
-                                'children' =>  [],
+                                'children' => [],
                             ],
                         ],
                     ],
@@ -698,7 +1078,7 @@ class SpxToolProviderTest extends TestCase
         array $rootStack,
         array $expectedResult,
     ): void {
-        $result = self::makeProvider()->getAggregatedCallGraph(
+        $result = self::makeAggregator()->getAggregatedCallGraph(
             $reportKey,
             'wt',
             $pruningRelativeThreshold,
@@ -711,7 +1091,7 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetAggregatedCallGraphIncludesSourceLocationForEveryFunction(): void
     {
-        $result = self::makeProvider()->getAggregatedCallGraph(
+        $result = self::makeAggregator()->getAggregatedCallGraph(
             self::GZ_REPORT_KEY,
             'wt',
             0.0,
@@ -751,7 +1131,7 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetAggregatedCallGraphSortsChildrenByValueDesc(): void
     {
-        $result = self::makeProvider()->getAggregatedCallGraph(
+        $result = self::makeAggregator()->getAggregatedCallGraph(
             self::GZ_REPORT_KEY,
             'wt',
             0.0,
@@ -766,7 +1146,7 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetAggregatedCallGraphPruningIsMonotonicInThreshold(): void
     {
-        $toolProvider = self::makeProvider();
+        $aggregator = self::makeAggregator();
 
         $countNodes = function (array $tree) use (&$countNodes): int {
             $children = $tree['children'] ?? [];
@@ -786,7 +1166,7 @@ class SpxToolProviderTest extends TestCase
 
         [$loose, $strict, $maxed] = array_map(
             fn(float $t): int => $countNodes(
-                $toolProvider->getAggregatedCallGraph(
+                $aggregator->getAggregatedCallGraph(
                     self::GZ_REPORT_KEY,
                     'wt',
                     $t,
@@ -838,7 +1218,7 @@ class SpxToolProviderTest extends TestCase
         $this->expectException($exception);
         $this->expectExceptionMessageMatches($messagePattern);
 
-        self::makeProvider()->getAggregatedCallGraph(
+        self::makeAggregator()->getAggregatedCallGraph(
             $reportKey,
             $metric,
             0.0,
@@ -852,7 +1232,7 @@ class SpxToolProviderTest extends TestCase
             $this->expectException(\RuntimeException::class);
             $this->expectExceptionMessageMatches("/missing 'enabled_metrics'/");
 
-            self::makeProvider($dir)->getAggregatedCallGraph('r', 'wt', 0.0);
+            self::makeAggregator($dir)->getAggregatedCallGraph('r', 'wt', 0.0);
         });
     }
 
@@ -868,54 +1248,54 @@ class SpxToolProviderTest extends TestCase
                 5,
                 [
                     [
-                        'name' => 'curl_multi_select',
-                        'file' => '',
-                        'lineNumber' => 0,
-                        'calls' => 25515,
-                        'exclusive' => 589812129,
-                        'exclusiveRelative' => 0.6366340836134794,
-                        'inclusive' => 589812129,
-                        'inclusiveRelative' => 0.6366340836134794,
-                    ],
-                    [
-                        'name' => 'curl_multi_exec',
-                        'file' => '',
-                        'lineNumber' => 0,
-                        'calls' => 25515,
-                        'exclusive' => 182802804,
-                        'exclusiveRelative' => 0.19731451742748832,
-                        'inclusive' => 182802804,
-                        'inclusiveRelative' => 0.19731451742748832,
-                    ],
-                    [
                         'name' => '::zend_compile_file',
                         'file' => '',
                         'lineNumber' => 0,
-                        'calls' => 343,
-                        'exclusive' => 32778105,
-                        'exclusiveRelative' => 0.03538017923544839,
-                        'inclusive' => 32778105,
-                        'inclusiveRelative' => 0.03538017923544839,
+                        'calls' => 333,
+                        'exclusive' => 39676279,
+                        'exclusiveRelative' => 0.5527326520923903,
+                        'inclusive' => 39676279,
+                        'inclusiveRelative' => 0.5527326520923903,
                     ],
                     [
-                        'name' => 'Composer\Util\Http\CurlDownloader::tick',
-                        'file' => 'phar:///usr/local/bin/composer/src/Composer/Util/Http/CurlDownloader.php',
-                        'lineNumber' => 333,
-                        'calls' => 26459,
-                        'exclusive' => 29133015,
-                        'exclusiveRelative' => 0.031445725503930336,
-                        'inclusive' => 843658114,
-                        'inclusiveRelative' => 0.9106315110882813,
-                    ],
-                    [
-                        'name' => 'curl_getinfo',
+                        'name' => 'Phar::mapPhar',
                         'file' => '',
                         'lineNumber' => 0,
-                        'calls' => 26654,
-                        'exclusive' => 26150699,
-                        'exclusiveRelative' => 0.028226659770363816,
-                        'inclusive' => 26150699,
-                        'inclusiveRelative' => 0.028226659770363816,
+                        'calls' => 1,
+                        'exclusive' => 8939571,
+                        'exclusiveRelative' => 0.1245377064567527,
+                        'inclusive' => 8939571,
+                        'inclusiveRelative' => 0.1245377064567527,
+                    ],
+                    [
+                        'name' => 'stream_select',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 63,
+                        'exclusive' => 2838070,
+                        'exclusiveRelative' => 0.039537325511897176,
+                        'inclusive' => 2838070,
+                        'inclusiveRelative' => 0.039537325511897176,
+                    ],
+                    [
+                        'name' => 'rename',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 22,
+                        'exclusive' => 2737260,
+                        'exclusiveRelative' => 0.0381329352802065,
+                        'inclusive' => 2737260,
+                        'inclusiveRelative' => 0.0381329352802065,
+                    ],
+                    [
+                        'name' => 'stream_get_contents',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 20,
+                        'exclusive' => 1615590,
+                        'exclusiveRelative' => 0.02250688239675764,
+                        'inclusive' => 1615590,
+                        'inclusiveRelative' => 0.02250688239675764,
                     ],
                 ],
             ],
@@ -924,54 +1304,54 @@ class SpxToolProviderTest extends TestCase
                 5,
                 [
                     [
-                        'name' => 'curl_multi_select',
-                        'file' => '',
-                        'lineNumber' => 0,
-                        'calls' => 46131,
-                        'exclusive' => 867917249,
-                        'exclusiveRelative' => 0.6630400365610076,
-                        'inclusive' => 867917249,
-                        'inclusiveRelative' => 0.6630400365610076,
-                    ],
-                    [
-                        'name' => 'curl_multi_exec',
-                        'file' => '',
-                        'lineNumber' => 0,
-                        'calls' => 46131,
-                        'exclusive' => 240464645,
-                        'exclusiveRelative' => 0.18370148444005602,
-                        'inclusive' => 240464645,
-                        'inclusiveRelative' => 0.18370148444005602,
-                    ],
-                    [
-                        'name' => 'Composer\Util\Http\CurlDownloader::tick',
-                        'file' => 'phar:///usr/local/bin/composer/src/Composer/Util/Http/CurlDownloader.php',
-                        'lineNumber' => 333,
-                        'calls' => 47234,
-                        'exclusive' => 49499520,
-                        'exclusiveRelative' => 0.0378148534187645,
-                        'inclusive' => 1223417826,
-                        'inclusiveRelative' => 0.934622512705043,
-                    ],
-                    [
-                        'name' => 'curl_getinfo',
-                        'file' => '',
-                        'lineNumber' => 0,
-                        'calls' => 47133,
-                        'exclusive' => 44710064,
-                        'exclusiveRelative' => 0.03415597800753582,
-                        'inclusive' => 44710064,
-                        'inclusiveRelative' => 0.03415597800753582,
-                    ],
-                    [
                         'name' => '::zend_compile_file',
                         'file' => '',
                         'lineNumber' => 0,
-                        'calls' => 343,
-                        'exclusive' => 31634388,
-                        'exclusiveRelative' => 0.024166895865097737,
-                        'inclusive' => 31634388,
-                        'inclusiveRelative' => 0.024166895865097737,
+                        'calls' => 333,
+                        'exclusive' => 33990702,
+                        'exclusiveRelative' => 0.543448940660982,
+                        'inclusive' => 33990702,
+                        'inclusiveRelative' => 0.543448940660982,
+                    ],
+                    [
+                        'name' => 'Phar::mapPhar',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 1,
+                        'exclusive' => 6736618,
+                        'exclusiveRelative' => 0.10770615787039949,
+                        'inclusive' => 6736618,
+                        'inclusiveRelative' => 0.10770615787039949,
+                    ],
+                    [
+                        'name' => 'rename',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 22,
+                        'exclusive' => 2747097,
+                        'exclusiveRelative' => 0.043921039187215426,
+                        'inclusive' => 2747097,
+                        'inclusiveRelative' => 0.043921039187215426,
+                    ],
+                    [
+                        'name' => 'stream_select',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 63,
+                        'exclusive' => 2724295,
+                        'exclusiveRelative' => 0.04355647705652005,
+                        'inclusive' => 2724295,
+                        'inclusiveRelative' => 0.04355647705652005,
+                    ],
+                    [
+                        'name' => 'stream_get_contents',
+                        'file' => '',
+                        'lineNumber' => 0,
+                        'calls' => 20,
+                        'exclusive' => 1383560,
+                        'exclusiveRelative' => 0.02212058510415314,
+                        'inclusive' => 1383560,
+                        'inclusiveRelative' => 0.02212058510415314,
                     ],
                 ],
             ],
@@ -988,19 +1368,22 @@ class SpxToolProviderTest extends TestCase
         int $limit,
         array $expectedResult,
     ): void {
-        self::assertSame(
-            $expectedResult,
-            self::makeProvider()->getFlatProfile($reportKey, 'wt', $limit),
-        );
+        self::skipIfUnreadable($reportKey);
+
+        $profile = self::makeAggregator()->getFlatProfile($reportKey, 'wt', $limit);
+
+        self::assertSame('wt', $profile['metric']);
+        self::assertSame('ns', $profile['unit']);
+        self::assertSame($expectedResult, $profile['functions']);
     }
 
     public function testGetFlatProfileSortsByExclusiveDesc(): void
     {
-        $entries = self::makeProvider()->getFlatProfile(
+        $entries = self::makeAggregator()->getFlatProfile(
             self::GZ_REPORT_KEY,
             'wt',
             200,
-        );
+        )['functions'];
         $exclusives = array_column($entries, 'exclusive');
 
         $sorted = $exclusives;
@@ -1014,17 +1397,17 @@ class SpxToolProviderTest extends TestCase
     {
         self::assertCount(
             5,
-            self::makeProvider()->getFlatProfile(self::GZ_REPORT_KEY, 'wt', 5),
+            self::makeAggregator()->getFlatProfile(self::GZ_REPORT_KEY, 'wt', 5)['functions'],
         );
     }
 
     public function testGetFlatProfileEntriesAreWellFormed(): void
     {
-        $entries = self::makeProvider()->getFlatProfile(
+        $entries = self::makeAggregator()->getFlatProfile(
             self::GZ_REPORT_KEY,
             'wt',
             200,
-        );
+        )['functions'];
 
         foreach ($entries as $entry) {
             self::assertGreaterThanOrEqual(1, $entry['calls']);
@@ -1054,11 +1437,11 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetFlatProfileReportsEntryPointInclusiveMetric(): void
     {
-        $entries = self::makeProvider()->getFlatProfile(
+        $entries = self::makeAggregator()->getFlatProfile(
             self::GZ_REPORT_KEY,
             'wt',
             500,
-        );
+        )['functions'];
 
         $findEntryByName = function (string $name) use ($entries): ?array {
             foreach ($entries as $entry) {
@@ -1079,7 +1462,7 @@ class SpxToolProviderTest extends TestCase
         // The entry point is invoked once and is its own outermost frame, so its
         // inclusive metric equals the wall time of that single top-level call.
         self::assertSame(1, $composer['calls']);
-        self::assertSame(925452923, $composer['inclusive']);
+        self::assertSame(70773325, $composer['inclusive']);
         self::assertSame('/usr/local/bin/composer', $composer['file']);
         self::assertSame(1, $composer['lineNumber']);
     }
@@ -1118,7 +1501,7 @@ class SpxToolProviderTest extends TestCase
         $this->expectException($exception);
         $this->expectExceptionMessageMatches($messagePattern);
 
-        self::makeProvider()->getFlatProfile($reportKey, $metric, 50);
+        self::makeAggregator()->getFlatProfile($reportKey, $metric, 50);
     }
 
     /**
@@ -1139,9 +1522,10 @@ class SpxToolProviderTest extends TestCase
                 0.01,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
                         'name' => '/usr/local/bin/composer',
-                        'value' => 925452923,
+                        'value' => 70773325,
                         'calls' => 1,
                         'file' => '/usr/local/bin/composer',
                         'lineNumber' => 1,
@@ -1155,30 +1539,31 @@ class SpxToolProviderTest extends TestCase
                 0.0,
                 [
                     'metric' => 'wt',
+                    'unit' => 'ns',
                     'root' => [
-                        'name' => 'Symfony\Component\Console\Application::run',
-                        'value' => 915697418,
+                        'name' => 'Symfony\\Component\\Console\\Application::run',
+                        'value' => 56007218,
                         'calls' => 1,
                         'file' => 'phar:///usr/local/bin/composer/vendor/symfony/console/Application.php',
                         'lineNumber' => 137,
-                        'children' =>  [
+                        'children' => [
                             [
-                                'name' => 'Composer\Console\Application::run',
-                                'value' => 915697418,
+                                'name' => 'Composer\\Console\\Application::run',
+                                'value' => 56007218,
                                 'calls' => 1,
                                 'file' => 'phar:///usr/local/bin/composer/src/Composer/Console/Application.php',
-                                'lineNumber' => 135,
+                                'lineNumber' => 136,
                                 'children' => [
                                     [
                                         'name' => 'phar:///usr/local/bin/composer/bin/composer',
-                                        'value' => 915697418,
+                                        'value' => 56007218,
                                         'calls' => 1,
                                         'file' => 'phar:///usr/local/bin/composer/bin/composer',
                                         'lineNumber' => 1,
                                         'children' => [
                                             [
                                                 'name' => '/usr/local/bin/composer',
-                                                'value' => 915697418,
+                                                'value' => 56007218,
                                                 'calls' => 1,
                                                 'file' => '/usr/local/bin/composer',
                                                 'lineNumber' => 1,
@@ -1206,7 +1591,7 @@ class SpxToolProviderTest extends TestCase
         float $pruningRelativeThreshold,
         array $expectedResult,
     ): void {
-        $result = self::makeProvider()->getCallers(
+        $result = self::makeAggregator()->getCallers(
             $reportKey,
             $function,
             'wt',
@@ -1219,7 +1604,7 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetCallersOnEntryPointReturnsRootWithNoCallers(): void
     {
-        $result = self::makeProvider()->getCallers(
+        $result = self::makeAggregator()->getCallers(
             self::GZ_REPORT_KEY,
             '/usr/local/bin/composer',
             'wt',
@@ -1229,13 +1614,14 @@ class SpxToolProviderTest extends TestCase
         self::assertSame(
             [
                 'metric' => 'wt',
-                'root'   => [
-                    'name'       => '/usr/local/bin/composer',
-                    'value'      => 925452923,
-                    'calls'      => 1,
-                    'file'       => '/usr/local/bin/composer',
+                'unit' => 'ns',
+                'root' => [
+                    'name' => '/usr/local/bin/composer',
+                    'value' => 70773325,
+                    'calls' => 1,
+                    'file' => '/usr/local/bin/composer',
                     'lineNumber' => 1,
-                    'children'   => [],
+                    'children' => [],
                 ],
             ],
             $result,
@@ -1244,19 +1630,19 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetCallersRootValueMatchesFlatProfileInclusive(): void
     {
-        $toolProvider = self::makeProvider();
-        $profile = $toolProvider->getFlatProfile(
+        $aggregator = self::makeAggregator();
+        $profile = $aggregator->getFlatProfile(
             self::GZ_REPORT_KEY,
             'wt',
             1,
-        );
+        )['functions'];
         if ($profile === []) {
             self::fail('flat profile should not be empty');
         }
 
         $top = $profile[0];
 
-        $callers = $toolProvider->getCallers(
+        $callers = $aggregator->getCallers(
             self::GZ_REPORT_KEY,
             $top['name'],
             'wt',
@@ -1271,7 +1657,7 @@ class SpxToolProviderTest extends TestCase
 
     public function testGetCallersChainReachesEntryPointAndDecreasesUpward(): void
     {
-        $result = self::makeProvider()->getCallers(
+        $result = self::makeAggregator()->getCallers(
             self::GZ_REPORT_KEY,
             "Symfony\\Component\\Console\\Application::run",
             'wt',
@@ -1363,7 +1749,44 @@ class SpxToolProviderTest extends TestCase
         $this->expectException($exception);
         $this->expectExceptionMessageMatches($messagePattern);
 
-        self::makeProvider()->getCallers($reportKey, $function, $metric, 0.0);
+        self::makeAggregator()->getCallers($reportKey, $function, $metric, 0.0);
+    }
+
+    public function testToolsReturnCompactJson(): void
+    {
+        $content = self::makeProvider()->getAggregatedCallGraph(
+            self::GZ_REPORT_KEY,
+            'wt',
+            0.0005,
+        );
+
+        self::assertStringNotContainsString("\n", $content->text);
+        self::assertSame(
+            self::makeAggregator()->getAggregatedCallGraph(self::GZ_REPORT_KEY, 'wt', 0.0005),
+            self::decode($content),
+        );
+    }
+
+    private static function skipIfUnreadable(string $reportKey): void
+    {
+        if ($reportKey === self::ZST_REPORT_KEY && !extension_loaded('zstd')) {
+            self::markTestSkipped("PHP extension 'zstd' is required to read the .txt.zst fixture");
+        }
+    }
+
+    private static function makeStore(?string $dataDir = null): SpxReportStore
+    {
+        return new SpxReportStore($dataDir ?? self::$fixturesDir, new NullLogger());
+    }
+
+    private static function makeAggregator(?string $dataDir = null): CallGraphAggregator
+    {
+        return new CallGraphAggregator(self::makeStore($dataDir), new NullLogger());
+    }
+
+    private static function decode(TextContent $content): mixed
+    {
+        return json_decode($content->text, true, flags: JSON_THROW_ON_ERROR);
     }
 
     private static function makeProvider(

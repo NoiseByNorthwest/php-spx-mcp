@@ -20,8 +20,11 @@ use Psr\Log\LoggerInterface;
  *     calls: int,
  *     file?: string,
  *     lineNumber?: int,
+ *     via?: list<string>,
+ *     callerPath?: list<string>,
  *     children: list<array<string, mixed>>,
  * }
+ * @phpstan-type CallGraph array{metric: string, unit: string, root: CallTreeNode}
  * @phpstan-type FlatProfileEntry array{
  *     name: string,
  *     file: string,
@@ -32,12 +35,29 @@ use Psr\Log\LoggerInterface;
  *     inclusive: int,
  *     inclusiveRelative: float,
  * }
+ * @phpstan-type FlatProfile array{
+ *     metric: string,
+ *     unit: string,
+ *     functions: list<FlatProfileEntry>,
+ * }
  * @phpstan-import-type FunctionRow from SpxReportParser
  */
 class CallGraphAggregator
 {
     /** Synthetic root sentinel; see {@see CallNode::$fnIdx}. */
     private const ROOT_FN_IDX = -1;
+
+    /** Parsed call trees kept in memory, so that drilling into a report parses it once. */
+    private const CACHE_CAPACITY = 2;
+
+    private const METRIC_UNITS = [
+        'wt' => 'ns', 'ct' => 'ns', 'it' => 'ns',
+        'zm' => 'bytes', 'zmab' => 'bytes', 'zmfb' => 'bytes',
+        'mor' => 'bytes', 'io' => 'bytes', 'ior' => 'bytes', 'iow' => 'bytes',
+    ];
+
+    /** @var array<string, array{root: CallNode, functions: list<FunctionRow>}> */
+    private array $callTreeCache = [];
 
     public function __construct(
         private readonly SpxReportStore $reportStore,
@@ -47,7 +67,7 @@ class CallGraphAggregator
     /**
      * @param list<string> $rootStack optional path of nested calls to focus on; see
      *                                 {@see self::resolveFocusNode()} for the format
-     * @return array{metric: string, root: CallTreeNode}
+     * @return CallGraph
      */
     public function getAggregatedCallGraph(
         string $reportKey,
@@ -55,10 +75,8 @@ class CallGraphAggregator
         float $pruningRelativeThreshold,
         array $rootStack = [],
     ): array {
-        $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
-
         ['root' => $root, 'functions' => $functions]
-            = $this->readCallTreeFile($reportKey, $metricIdx);
+            = $this->loadCallTree($reportKey, $metric);
 
         $focus = $this->resolveFocusNode(
             $root,
@@ -67,32 +85,25 @@ class CallGraphAggregator
             $reportKey,
         );
 
-        // Prune relative to the focused subtree's own value; the synthetic root has
-        // no value of its own, so use the sum of its children there.
-        $total = $focus->fnIdx === self::ROOT_FN_IDX
-            ? array_sum(
-                array_map(
-                    fn(CallNode $child): int => $child->value,
-                    $focus->children,
-                ),
-            )
-            : $focus->value;
-        if ($total <= 0) {
+        $base = self::pruningBase($focus);
+        if ($base === 0) {
             throw new \RuntimeException(
-                "Metric '$metric' has a total value of 0 under the requested root in "
+                "Metric '$metric' is 0 everywhere under the requested root in "
                 . "report '$reportKey': nothing to aggregate",
             );
         }
 
-        $this->pruneAndSortCallTree(
-            $focus,
-            $total,
-            $pruningRelativeThreshold,
-        );
-
         return [
             'metric' => $metric,
-            'root' => $this->nodeToArray($focus, $functions, $reportKey),
+            'unit' => self::metricUnit($metric),
+            'root' => $this->nodeToArray(
+                $focus,
+                $functions,
+                $reportKey,
+                $base,
+                $pruningRelativeThreshold,
+                false,
+            ),
         ];
     }
 
@@ -106,33 +117,33 @@ class CallGraphAggregator
      * function's value only at the outermost frame of any recursive chain, so a
      * function recursing into itself is not double-counted.
      *
-     * @return list<FlatProfileEntry>
+     * Relative values are fractions of the sum of the absolute exclusive values,
+     * so that a metric able to decrease (e.g. zm when memory is freed) is ranked
+     * by the magnitude of each function's effect, not by the net balance.
+     *
+     * @return FlatProfile
      */
     public function getFlatProfile(
         string $reportKey,
         string $metric,
         int $limit,
     ): array {
-        $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
-
         ['root' => $root, 'functions' => $functions]
-            = $this->readCallTreeFile($reportKey, $metricIdx);
-
-        // The whole-program total is the sum of the top-level calls' inclusive
-        // values; every exclusive contribution telescopes up to it.
-        $total = array_sum(
-            array_map(fn(CallNode $child): int => $child->value, $root->children),
-        );
-        if ($total <= 0) {
-            throw new \RuntimeException(
-                "Metric '$metric' has a total value of 0 in report '$reportKey': "
-                . 'nothing to aggregate',
-            );
-        }
+            = $this->loadCallTree($reportKey, $metric);
 
         /** @var array<int, array{calls: int, exclusive: int, inclusive: int}> $stats */
         $stats = [];
         $this->accumulateFlatStats($root, [], $stats);
+
+        $total = array_sum(
+            array_map(fn(array $stat): int => abs($stat['exclusive']), $stats),
+        );
+        if ($total <= 0) {
+            throw new \RuntimeException(
+                "Metric '$metric' is 0 everywhere in report '$reportKey': "
+                . 'nothing to aggregate',
+            );
+        }
 
         $entries = [];
         foreach ($stats as $fnIdx => $stat) {
@@ -160,10 +171,15 @@ class CallGraphAggregator
 
         usort(
             $entries,
-            fn(array $left, array $right): int => $right['exclusive'] <=> $left['exclusive'],
+            fn(array $left, array $right): int
+                => abs($right['exclusive']) <=> abs($left['exclusive']),
         );
 
-        return array_slice($entries, 0, max(1, $limit));
+        return [
+            'metric' => $metric,
+            'unit' => self::metricUnit($metric),
+            'functions' => array_slice($entries, 0, max(1, $limit)),
+        ];
     }
 
     /**
@@ -179,7 +195,7 @@ class CallGraphAggregator
      * frame of any recursive chain is attributed, so the root value equals that
      * function's inclusive total.
      *
-     * @return array{metric: string, root: CallTreeNode}
+     * @return CallGraph
      */
     public function getCallers(
         string $reportKey,
@@ -187,10 +203,8 @@ class CallGraphAggregator
         string $metric,
         float $pruningRelativeThreshold,
     ): array {
-        $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
-
         ['root' => $root, 'functions' => $functions]
-            = $this->readCallTreeFile($reportKey, $metricIdx);
+            = $this->loadCallTree($reportKey, $metric);
 
         $targetFnIdx = null;
         foreach ($functions as $fnIdx => $fn) {
@@ -217,24 +231,89 @@ class CallGraphAggregator
         $inverted = new CallNode($targetFnIdx);
         $this->collectCallers($root, [], $targetFnIdx, $inverted);
 
-        $total = $inverted->value;
-        if ($total <= 0) {
+        $base = self::pruningBase($inverted);
+        if ($base === 0) {
             throw new \RuntimeException(
-                "Function '$function' has a total value of 0 for metric '$metric' in "
+                "Function '$function' has a value of 0 for metric '$metric' in "
                 . "report '$reportKey': nothing to invert",
             );
         }
 
-        $this->pruneAndSortCallTree(
-            $inverted,
-            $total,
-            $pruningRelativeThreshold,
-        );
-
         return [
             'metric' => $metric,
-            'root' => $this->nodeToArray($inverted, $functions, $reportKey),
+            'unit' => self::metricUnit($metric),
+            'root' => $this->nodeToArray(
+                $inverted,
+                $functions,
+                $reportKey,
+                $base,
+                $pruningRelativeThreshold,
+                true,
+            ),
         ];
+    }
+
+    /**
+     * Returns the call tree of a report for a metric, parsing the report only when
+     * it is not cached. The returned tree is shared: callers must not modify it.
+     *
+     * @return array{root: CallNode, functions: list<FunctionRow>}
+     */
+    private function loadCallTree(string $reportKey, string $metric): array
+    {
+        $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
+
+        $cacheKey = $reportKey . '/' . $metric;
+        $callTree = $this->callTreeCache[$cacheKey]
+            ?? $this->readCallTreeFile($reportKey, $metricIdx);
+
+        // Most recently used last, so that the first entry is the one to evict.
+        unset($this->callTreeCache[$cacheKey]);
+        $this->callTreeCache[$cacheKey] = $callTree;
+        if (count($this->callTreeCache) > self::CACHE_CAPACITY) {
+            array_shift($this->callTreeCache);
+        }
+
+        return $callTree;
+    }
+
+    private static function metricUnit(string $metric): string
+    {
+        return self::METRIC_UNITS[$metric] ?? 'count';
+    }
+
+    /**
+     * The value pruning thresholds are relative to: the largest of the node's own
+     * magnitude and the sum of its children's magnitudes. Using magnitudes keeps
+     * metrics able to decrease (e.g. zm) meaningful: a child freeing memory under a
+     * node with a near-zero net balance is kept, not pruned away.
+     */
+    private static function pruningBase(CallNode $node): int
+    {
+        return max(
+            abs($node->value),
+            array_sum(array_map(fn(CallNode $child): int => abs($child->value), $node->children)),
+        );
+    }
+
+    /**
+     * The children of $node whose magnitude reaches the pruning threshold, largest
+     * magnitude first.
+     *
+     * @return list<CallNode>
+     */
+    private static function keptChildren(CallNode $node, float $base, float $threshold): array
+    {
+        $children = array_values(array_filter(
+            $node->children,
+            fn(CallNode $child): bool => abs($child->value) / $base >= $threshold,
+        ));
+        usort(
+            $children,
+            fn(CallNode $left, CallNode $right): int => abs($right->value) <=> abs($left->value),
+        );
+
+        return $children;
     }
 
     /**
@@ -407,8 +486,7 @@ class CallGraphAggregator
 
     /**
      * Streams the report once, building the {@see CallNode} tree and resolving the
-     * function table. Array conversion is left to {@see self::nodeToArray()} so
-     * pruning runs on the typed graph.
+     * function table. The synthetic root's value is the sum of the top-level calls.
      *
      * @return array{root: CallNode, functions: list<FunctionRow>}
      */
@@ -484,80 +562,120 @@ class CallGraphAggregator
             ));
         }
 
+        $root->value = array_sum(
+            array_map(fn(CallNode $child): int => $child->value, $root->children),
+        );
+
         return ['root' => $root, 'functions' => $functions];
     }
 
     /**
-     * Recursively drops children below $pruningRelativeThreshold of $total, then
-     * sorts the survivors by value desc.
-     */
-    private function pruneAndSortCallTree(
-        CallNode $node,
-        float $total,
-        float $pruningRelativeThreshold,
-    ): void {
-        $node->children = array_filter(
-            $node->children,
-            fn(CallNode $child): bool => ($child->value / $total) >= $pruningRelativeThreshold,
-        );
-        uasort(
-            $node->children,
-            fn(CallNode $left, CallNode $right): int => $right->value <=> $left->value,
-        );
-
-        foreach ($node->children as $child) {
-            $this->pruneAndSortCallTree(
-                $child,
-                $total,
-                $pruningRelativeThreshold,
-            );
-        }
-    }
-
-    /**
+     * Converts $node and its descendants to arrays, dropping the children below
+     * $threshold of $base and collapsing linear chains: a run of kept nodes each
+     * having a single kept child, and a negligible value of its own, is shown as
+     * one node.
+     *
+     * In a call graph, that node is the innermost call of the run and the outer
+     * ones are listed in its 'via' field. In an inverted (callers) graph, it is the
+     * nearest caller and the further ones are listed in its 'callerPath' field.
+     *
      * @param list<FunctionRow> $functions
+     * @param list<CallNode> $collapsed the nodes of the run other than $node, in tree
+     *                                  order: above it in a call graph, below it in
+     *                                  an inverted graph, where the last one gives
+     *                                  the children
      * @return CallTreeNode
      */
-    private function nodeToArray(CallNode $node, array $functions, string $reportKey): array
-    {
-        $children = array_map(
-            fn(CallNode $child): array => $this->nodeToArray($child, $functions, $reportKey),
-            array_values($node->children),
-        );
+    private function nodeToArray(
+        CallNode $node,
+        array $functions,
+        string $reportKey,
+        float $base,
+        float $threshold,
+        bool $inverted,
+        array $collapsed = [],
+    ): array {
+        $deepest = $inverted && $collapsed !== [] ? $collapsed[count($collapsed) - 1] : $node;
 
-        $identity = self::lookupFunction($node->fnIdx, $functions);
-        if ($node->fnIdx === self::ROOT_FN_IDX) {
-            $name = 'root';
-            $location = null;
-        } elseif ($identity !== null) {
-            $name = $identity['name'];
-            $location = [
-                'file' => $identity['file'],
-                'lineNumber' => $identity['lineNumber'],
-            ];
-        } else {
-            $this->logger->warning(sprintf(
-                "report '%s' references undefined function index %d; file likely corrupted",
-                $reportKey,
-                $node->fnIdx,
-            ));
-            $name = "fn#{$node->fnIdx}";
-            $location = null;
+        $children = [];
+        foreach (self::keptChildren($deepest, $base, $threshold) as $child) {
+            $run = [$child];
+            while (true) {
+                $last = $run[count($run) - 1];
+                $grandChildren = self::keptChildren($last, $base, $threshold);
+                if (
+                    count($grandChildren) !== 1
+                    || abs($last->value - $grandChildren[0]->value) >= $threshold * $base
+                ) {
+                    break;
+                }
+
+                $run[] = $grandChildren[0];
+            }
+
+            $children[] = $inverted
+                ? $this->nodeToArray(
+                    $run[0],
+                    $functions,
+                    $reportKey,
+                    $base,
+                    $threshold,
+                    true,
+                    array_slice($run, 1),
+                )
+                : $this->nodeToArray(
+                    $run[count($run) - 1],
+                    $functions,
+                    $reportKey,
+                    $base,
+                    $threshold,
+                    false,
+                    array_slice($run, 0, -1),
+                );
         }
 
         $out = [
-            'name'  => $name,
+            'name'  => $this->functionName($node->fnIdx, $functions, $reportKey),
             'value' => $node->value,
             'calls' => $node->calls,
         ];
-        if ($location !== null) {
-            $out['file'] = $location['file'];
-            $out['lineNumber'] = $location['lineNumber'];
+
+        $identity = self::lookupFunction($node->fnIdx, $functions);
+        if ($node->fnIdx !== self::ROOT_FN_IDX && $identity !== null) {
+            $out['file'] = $identity['file'];
+            $out['lineNumber'] = $identity['lineNumber'];
+        }
+
+        if ($collapsed !== []) {
+            $out[$inverted ? 'callerPath' : 'via'] = array_map(
+                fn(CallNode $collapsedNode): string
+                    => $this->functionName($collapsedNode->fnIdx, $functions, $reportKey),
+                $collapsed,
+            );
         }
 
         $out['children'] = $children;
 
         return $out;
+    }
+
+    /**
+     * @param list<FunctionRow> $functions
+     */
+    private function functionName(int $fnIdx, array $functions, string $reportKey): string
+    {
+        $identity = self::lookupFunction($fnIdx, $functions);
+        if ($identity !== null) {
+            return $identity['name'];
+        }
+
+        $this->logger->warning(sprintf(
+            "report '%s' references undefined function index %d; file likely corrupted",
+            $reportKey,
+            $fnIdx,
+        ));
+
+        return "fn#$fnIdx";
     }
 
     /**
