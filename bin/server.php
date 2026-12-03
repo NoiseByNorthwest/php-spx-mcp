@@ -14,7 +14,7 @@ use PhpMcp\Server\Transports\StdioServerTransport;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
-$logger = new StderrLogger();
+$logger = new StderrLogger(getenv('SPX_MCP_DEBUG') === '1');
 
 $dataDir = getenv('SPX_DATA_DIR');
 

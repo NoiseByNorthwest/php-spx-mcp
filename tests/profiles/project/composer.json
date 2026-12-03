@@ -1,0 +1,23 @@
+{
+    "name": "spx-fixture/app",
+    "description": "Project installed by generate.sh to record the SPX test profiles",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "spx-fixture/console": "^1.0",
+        "spx-fixture/http": "^2.0",
+        "spx-fixture/log": "^1.4"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "packages/*",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "packagist.org": false
+        }
+    ]
+}

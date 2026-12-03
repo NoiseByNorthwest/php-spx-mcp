@@ -1,0 +1,24 @@
+{
+  "key": "spx-full-20261203_000145-claude-spx-25572-1804289383",
+  "exec_ts": 1796256105,
+  "host_name": "claude-spx",
+  "process_pid": 25572,
+  "process_tid": 0,
+  "process_pwd": "\/tmp\/tmp.grw2wS5ItK\/project",
+  "cli": 1,
+  "cli_command_line": "\/usr\/local\/bin\/composer install --no-interaction --no-progress",
+  "http_request_uri": "n\/a",
+  "http_method": "n\/a",
+  "http_host": "n\/a",
+  "custom_metadata_str": null,
+  "wall_time_ms": 71,
+  "peak_memory_usage": 17782624,
+  "called_function_count": 1589,
+  "call_count": 89417,
+  "recorded_call_count": 89417,
+  "sampling_period_us": 0,
+  "enabled_metrics": [
+    "wt"
+    ,"zm"
+  ]
+}

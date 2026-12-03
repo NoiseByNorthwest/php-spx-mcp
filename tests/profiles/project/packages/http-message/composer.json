@@ -1,0 +1,15 @@
+{
+    "name": "spx-fixture/http-message",
+    "version": "1.0.0",
+    "description": "HTTP messages",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "spx-fixture/contracts": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "SpxFixture\\HttpMessage\\": "src/"
+        }
+    }
+}

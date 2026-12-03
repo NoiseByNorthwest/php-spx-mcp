@@ -1,0 +1,16 @@
+{
+    "name": "spx-fixture/console",
+    "version": "1.0.5",
+    "description": "Console application",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "spx-fixture/event": "^1.2",
+        "spx-fixture/log": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "SpxFixture\\Console\\": "src/"
+        }
+    }
+}

@@ -8,14 +8,15 @@ use NoiseByNorthwest\SpxMcp\CallGraphAggregator;
 use NoiseByNorthwest\SpxMcp\ReportFilter;
 use NoiseByNorthwest\SpxMcp\SpxReportStore;
 use NoiseByNorthwest\SpxMcp\SystemClock;
+use PhpMcp\Schema\Content\TextContent;
 use PhpMcp\Server\Attributes\McpTool;
 use PhpMcp\Server\Attributes\Schema;
 use Psr\Clock\ClockInterface;
 
 /**
- * @phpstan-import-type CallTreeNode from CallGraphAggregator
- * @phpstan-import-type FlatProfileEntry from CallGraphAggregator
- * @phpstan-import-type ReportSummary from SpxReportStore
+ * Every tool returns its result as compact JSON: the MCP library would otherwise
+ * pretty-print it, and the indentation of a deep call graph costs the client more
+ * tokens than its content.
  */
 class SpxToolProvider
 {
@@ -43,9 +44,6 @@ class SpxToolProvider
         private readonly ClockInterface $clock = new SystemClock(),
     ) {}
 
-    /**
-     * @return list<ReportSummary>
-     */
     #[McpTool(
         name: 'find_reports',
         description: 'Find SPX profiling reports with server-side filters, returning '
@@ -62,20 +60,17 @@ class SpxToolProvider
         ?string $query = null,
         #[Schema(
             description: 'Only reports whose execution started within the last N seconds',
-            type: 'integer',
             minimum: 0,
         )]
         ?int $within_last_seconds = null,
         #[Schema(
             description: 'Only reports whose execution started at or after this '
             . 'Unix time (seconds)',
-            type: 'integer',
         )]
         ?int $since_timestamp = null,
         #[Schema(
             description: 'Only reports whose recorded wall time is >= this value '
             . '(same unit as wall_time_ms from get_report_metadata)',
-            type: 'integer',
             minimum: 0,
         )]
         ?int $min_wall_time_ms = null,
@@ -86,7 +81,7 @@ class SpxToolProvider
             maximum: 200,
         )]
         int $limit = 50,
-    ): array {
+    ): TextContent {
         $since = $since_timestamp;
         if ($within_last_seconds !== null) {
             $relativeSince = max(
@@ -96,19 +91,16 @@ class SpxToolProvider
             $since = $since === null ? $relativeSince : max($since, $relativeSince);
         }
 
-        return $this->reportStore->findReports(
+        return self::toJson($this->reportStore->findReports(
             new ReportFilter(
                 query: $query,
                 since: $since,
                 minWallTime: $min_wall_time_ms,
                 limit: $limit,
             ),
-        );
+        ));
     }
 
-    /**
-     * @return array<string, mixed>
-     */
     #[McpTool(
         name: 'get_report_metadata',
         description: 'Get the metadata for a SPX profiling report '
@@ -117,17 +109,22 @@ class SpxToolProvider
     public function getReportMetadata(
         #[Schema(description: 'The report key')]
         string $report_key,
-    ): array {
-        return $this->reportStore->getReportMetadata($report_key);
+    ): TextContent {
+        return self::toJson($this->reportStore->getReportMetadata($report_key));
     }
 
     /**
      * @param list<string> $root_stack
-     * @return array{metric: string, root: CallTreeNode}
      */
     #[McpTool(
         name: 'get_aggregated_call_graph',
-        description: 'Get the aggregated and pruned call graph for a SPX report',
+        description: 'Get the aggregated and pruned call graph for a SPX report. '
+        . 'Each node gives the metric value (in the returned unit) and the call count '
+        . 'of a function at this call path. Linear chains of calls adding nothing '
+        . 'above the pruning threshold are collapsed: the names of the skipped calls '
+        . 'are listed, outermost first, in the "via" field of the node they lead to. '
+        . 'Metrics able to decrease (e.g. zm when memory is freed) have negative '
+        . 'values, pruned by magnitude.',
     )]
     public function getAggregatedCallGraph(
         #[Schema(description: 'The report key')]
@@ -148,33 +145,31 @@ class SpxToolProvider
         #[Schema(
             description: 'Optional call path to zoom into, from the outermost frame '
             . 'inward. Each entry is a function name as shown in the graph (e.g. '
-            . '"Composer\\\\Autoload\\\\ClassLoader::loadClass"). The result is '
-            . 're-rooted on the call this path lands on, and pruning is relative '
-            . 'to that subtree.',
+            . '"Composer\\\\Autoload\\\\ClassLoader::loadClass"); a node with a "via" '
+            . 'list is reached through those names first. The result is re-rooted on '
+            . 'the call this path lands on, and pruning is relative to that subtree.',
             type: 'array',
             items: ['type' => 'string'],
         )]
         array $root_stack = [],
-    ): array {
-        return $this->callGraphAggregator->getAggregatedCallGraph(
+    ): TextContent {
+        return self::toJson($this->callGraphAggregator->getAggregatedCallGraph(
             $report_key,
             $metric,
             $pruning_relative_threshold,
             $root_stack,
-        );
+        ));
     }
 
-    /**
-     * @return list<FlatProfileEntry>
-     */
     #[McpTool(
         name: 'get_flat_profile',
         description: 'Get the flat profile for a SPX report: per-function metric '
         . 'totals aggregated across all call contexts, sorted by exclusive '
-        . 'metric descending. Catches functions that are individually cheap but '
+        . 'metric magnitude descending. Catches functions that are individually cheap but '
         . 'collectively expensive across many call sites, which the call graph '
         . 'spreads across separate nodes. Each entry reports call count plus '
-        . 'exclusive and inclusive metric (absolute and relative).',
+        . 'exclusive and inclusive metric, in the returned unit and relative to '
+        . 'the sum of all exclusive magnitudes.',
     )]
     public function getFlatProfile(
         #[Schema(description: 'The report key')]
@@ -191,17 +186,14 @@ class SpxToolProvider
             maximum: 500,
         )]
         int $limit = 50,
-    ): array {
-        return $this->callGraphAggregator->getFlatProfile(
+    ): TextContent {
+        return self::toJson($this->callGraphAggregator->getFlatProfile(
             $report_key,
             $metric,
             $limit,
-        );
+        ));
     }
 
-    /**
-     * @return array{metric: string, root: CallTreeNode}
-     */
     #[McpTool(
         name: 'get_callers',
         description: 'Get the inverted (callers) call graph anchored on a function: '
@@ -209,7 +201,13 @@ class SpxToolProvider
         . 'entry point, attributing to each caller path the share of the function '
         . 'metric flowing through it. The bottom-up counterpart of '
         . 'get_aggregated_call_graph, used to find who is responsible for a '
-        . 'function flagged by get_flat_profile.',
+        . 'function flagged by get_flat_profile. On a caller node, "value" and '
+        . '"calls" are the metric and the number of calls of the given function '
+        . 'flowing through that caller path, not the caller\'s own. The part of a '
+        . 'node not covered by its children comes from calls made at the top level. '
+        . 'A linear chain of callers adding nothing above the pruning threshold is '
+        . 'collapsed into its nearest caller, the further ones being listed, nearest '
+        . 'first, in its "callerPath" field.',
     )]
     public function getCallers(
         #[Schema(description: 'The report key')]
@@ -232,12 +230,24 @@ class SpxToolProvider
             maximum: 1,
         )]
         float $pruning_relative_threshold = 0.005,
-    ): array {
-        return $this->callGraphAggregator->getCallers(
+    ): TextContent {
+        return self::toJson($this->callGraphAggregator->getCallers(
             $report_key,
             $function,
             $metric,
             $pruning_relative_threshold,
-        );
+        ));
+    }
+
+    /**
+     * @param array<array-key, mixed> $result
+     */
+    private static function toJson(array $result): TextContent
+    {
+        return TextContent::make(json_encode(
+            $result,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION
+            | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        ));
     }
 }

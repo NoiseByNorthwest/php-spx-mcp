@@ -1,0 +1,15 @@
+{
+    "name": "spx-fixture/event",
+    "version": "1.3.0",
+    "description": "Event dispatcher",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "spx-fixture/contracts": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "SpxFixture\\Event\\": "src/"
+        }
+    }
+}

@@ -22,7 +22,8 @@ MCP's stdio transport. It reads the reports; it does not modify them.
 
 - PHP >= 8.3
 - `ext-zlib` (to read `.txt.gz` reports)
-- `ext-zstd` *(optional, only to read `.txt.zst` reports)*
+- `ext-zstd` to read `.txt.zst` reports: php-spx writes them instead of
+  `.txt.gz` whenever it is built with Zstandard support
 - A directory of php-spx reports to read
 
 ## Installation
@@ -47,7 +48,8 @@ composer install --no-dev
 ## Configuration
 
 The server reads reports from the directory given by the `SPX_DATA_DIR`
-environment variable, defaulting to `/tmp/spx`. Point it at the directory where
+environment variable, defaulting to `/tmp/spx`. Set `SPX_MCP_DEBUG=1` to also log
+every MCP message to stderr. Point it at the directory where
 php-spx stores its reports.
 
 Register the server with your MCP client (stdio transport). For example:
@@ -67,6 +69,12 @@ Register the server with your MCP client (stdio transport). For example:
 ```
 
 ## Tools
+
+Results are returned as compact JSON. Metric values are in the unit given by the
+`unit` field of the result: `ns` for times, `bytes` for memory and I/O, `count`
+for the others. Metrics able to decrease, such as `zm` when memory is freed,
+have negative values; pruning, sorting and relative values then use their
+magnitude.
 
 ### `find_reports`
 
@@ -105,8 +113,16 @@ Get the aggregated, pruned call graph for a report.
 | `pruning_relative_threshold` | number 0-1 | 0.005 | Nodes below this fraction of the (sub)tree's total metric are dropped. |
 | `root_stack` | string[] | `[]` | Optional call path to **zoom into**, from the outermost frame inward (see below). |
 
-Children are sorted by value descending, and every non-root node carries its
-source location (`file`, `lineNumber`).
+Returns `{ metric, unit, root }`. The root node's value is the sum of the
+top-level calls. Each node gives the metric value and call count of a function
+at its call path; children are sorted by value descending, and every non-root
+node carries its source location (`file`, `lineNumber`).
+
+Linear chains are collapsed: when a kept call has a single kept callee and adds
+less than the pruning threshold on top of it, it is replaced by that callee, and
+its name goes to the callee's `via` list (outermost first). A call graph such as
+`Application::run` → `doRun` → … → `Installer::run` thus takes one node. A
+threshold of 0 collapses nothing.
 
 #### Zooming with `root_stack`
 
@@ -122,8 +138,9 @@ function name as shown in the graph:
 ]
 ```
 
-A function name uniquely identifies a function, so an entry matching several
-calls under the current node is rejected.
+A node with a `via` list is reached through those names first. A function name
+uniquely identifies a function, so an entry matching several calls under the
+current node is rejected.
 
 The result is re-rooted on the call the path lands on, and pruning then applies
 relative to that subtree's own value, so `pruning_relative_threshold: 0.01`
@@ -132,7 +149,7 @@ after zooming means "drop calls below 1% of the focused call".
 ### `get_flat_profile`
 
 Get the flat profile: per-function metric totals aggregated across all call
-contexts, sorted by exclusive (self) metric descending. This surfaces functions
+contexts, sorted by exclusive (self) metric magnitude descending. This surfaces functions
 that are cheap individually but expensive across many call sites, which the call
 graph spreads across separate nodes.
 
@@ -142,8 +159,9 @@ graph spreads across separate nodes.
 | `metric` | enum | `wt` | Metric to aggregate (see [Metrics](#metrics)). |
 | `limit` | int 1-500 | 50 | Maximum number of functions to return, most expensive first. |
 
-Each entry reports `{ name, file, lineNumber, calls, exclusive,
-exclusiveRelative, inclusive, inclusiveRelative }`. Exclusive is a function's
+Returns `{ metric, unit, functions }`, each function reporting `{ name, file,
+lineNumber, calls, exclusive, exclusiveRelative, inclusive, inclusiveRelative }`.
+Relative values are fractions of the sum of all exclusive magnitudes. Exclusive is a function's
 own metric (excluding callees); inclusive includes callees. Both stay correct
 under recursion: inclusive counts only the outermost frame of a recursive chain.
 
@@ -162,8 +180,30 @@ a function flagged by `get_flat_profile`.
 | `metric` | enum | `wt` | Metric to aggregate (see [Metrics](#metrics)). |
 | `pruning_relative_threshold` | number 0-1 | 0.005 | Caller paths below this fraction of the function's total metric are dropped. |
 
-The inverted root's value equals the function's inclusive total from
-`get_flat_profile`.
+Returns `{ metric, unit, root }`. The inverted root's value equals the
+function's inclusive total from `get_flat_profile`. On a caller node, `value`
+and `calls` are those of the given function through that caller path, not the
+caller's own. The part of a node's value not covered by its children comes from
+calls made at the top level.
+
+Linear chains of callers are collapsed: when a caller is itself called from a
+single kept caller, which adds less than the pruning threshold, the further
+caller takes no node and its name goes to the `callerPath` list of the nearest
+one (nearest first). The `children` of a node with a `callerPath` are the
+callers of the last name in that list. For example, if `leaf` is called from
+`c`, `c` only from `b`, `b` only from `a`, and `a` from both `x` and `y`, the
+callers of `leaf` are:
+
+```json
+{"name": "leaf", "children": [
+  {"name": "c", "callerPath": ["b", "a"], "children": [
+    {"name": "x", "children": []},
+    {"name": "y", "children": []}
+  ]}
+]}
+```
+
+`x` and `y` are the callers of `a`. A threshold of 0 collapses nothing.
 
 ## Metrics
 
