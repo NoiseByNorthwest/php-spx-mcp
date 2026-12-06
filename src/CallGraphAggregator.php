@@ -48,7 +48,7 @@ class CallGraphAggregator
     private const ROOT_FN_IDX = -1;
 
     /** Parsed call trees kept in memory, so that drilling into a report parses it once. */
-    private const CACHE_CAPACITY = 2;
+    private const CACHE_CAPACITY = 16;
 
     private const METRIC_UNITS = [
         'wt' => 'ns', 'ct' => 'ns', 'it' => 'ns',
@@ -56,7 +56,12 @@ class CallGraphAggregator
         'mor' => 'bytes', 'io' => 'bytes', 'ior' => 'bytes', 'iow' => 'bytes',
     ];
 
-    /** @var array<string, array{root: CallNode, functions: list<FunctionRow>}> */
+    /**
+     * Parsed call trees keyed by report key and metric, with the fingerprint
+     * they were parsed from. A changed body or sidecar invalidates the entry.
+     *
+     * @var array<string, array{fingerprint: string, root: CallNode, functions: list<FunctionRow>}>
+     */
     private array $callTreeCache = [];
 
     public function __construct(
@@ -255,21 +260,29 @@ class CallGraphAggregator
 
     /**
      * Returns the call tree of a report for a metric, parsing the report only when
-     * it is not cached. The returned tree is shared: callers must not modify it.
+     * it is not cached or its files changed. The returned tree is shared: callers
+     * must not modify it.
      *
      * @return array{root: CallNode, functions: list<FunctionRow>}
      */
     private function loadCallTree(string $reportKey, string $metric): array
     {
         $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
+        $fingerprint = $this->reportStore->getReportFingerprint($reportKey);
 
         $cacheKey = $reportKey . '/' . $metric;
-        $callTree = $this->callTreeCache[$cacheKey]
-            ?? $this->readCallTreeFile($reportKey, $metricIdx);
+        $cached = $this->callTreeCache[$cacheKey] ?? null;
+        $callTree = $cached !== null && $cached['fingerprint'] === $fingerprint
+            ? ['root' => $cached['root'], 'functions' => $cached['functions']]
+            : $this->readCallTreeFile($reportKey, $metricIdx);
 
         // Most recently used last, so that the first entry is the one to evict.
         unset($this->callTreeCache[$cacheKey]);
-        $this->callTreeCache[$cacheKey] = $callTree;
+        $this->callTreeCache[$cacheKey] = [
+            'fingerprint' => $fingerprint,
+            'root' => $callTree['root'],
+            'functions' => $callTree['functions'],
+        ];
         if (count($this->callTreeCache) > self::CACHE_CAPACITY) {
             array_shift($this->callTreeCache);
         }
