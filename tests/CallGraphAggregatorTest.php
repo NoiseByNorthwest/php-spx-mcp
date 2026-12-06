@@ -153,8 +153,10 @@ class CallGraphAggregatorTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->dirsToRemove as $dir) {
-            @unlink($dir . '/r.json');
-            @unlink($dir . '/r.txt.gz');
+            $paths = glob($dir . '/*');
+            foreach ($paths !== false ? $paths : [] as $path) {
+                @unlink($path);
+            }
             rmdir($dir);
         }
     }
@@ -442,7 +444,7 @@ class CallGraphAggregatorTest extends TestCase
         self::assertSame(-1000, $callers['root']['value']);
     }
 
-    public function testCallTreeCacheEvictsLeastRecentlyUsed(): void
+    public function testCallTreeCacheReReadsReportAfterBodyRewrite(): void
     {
         $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0 0 0\n0 0 %d %1\$d %1\$d";
         $aggregator = $this->aggregate(sprintf($report, 10), 'wt', ['wt', 'zm', 'ct']);
@@ -454,11 +456,65 @@ class CallGraphAggregatorTest extends TestCase
         self::assertSame(10, $rootValue('zm'));
 
         self::writeEvents($dir, sprintf($report, 20));
+        // The fingerprint uses mtime and size, so make the rewrite visible within
+        // the same second (the new body has the same size as the old one).
+        touch($dir . '/r.txt.gz', time() + 1);
 
-        self::assertSame(10, $rootValue('wt'), 'cached');
-        self::assertSame(20, $rootValue('ct'), 'read, evicts zm, the least recently used');
-        self::assertSame(20, $rootValue('zm'), 'read again, evicts wt');
-        self::assertSame(20, $rootValue('wt'), 'read again');
+        self::assertSame(20, $rootValue('wt'), 're-read after body rewrite');
+        self::assertSame(20, $rootValue('zm'), 're-read after body rewrite');
+        self::assertSame(20, $rootValue('ct'), 'new metric reads the rewritten body');
+    }
+
+    public function testCallTreeCacheReReadsReportAfterSidecarRewrite(): void
+    {
+        $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0 0\n0 0 10 20";
+        $aggregator = $this->aggregate($report, 'wt', ['wt', 'zm']);
+        $dir = $this->dirsToRemove[count($this->dirsToRemove) - 1];
+        $rootValue = fn(): mixed
+            => $aggregator->getAggregatedCallGraph('r', 'wt', 0.0)['root']['value'];
+
+        self::assertSame(10, $rootValue());
+
+        file_put_contents(
+            $dir . '/r.json',
+            json_encode(['key' => 'r', 'enabled_metrics' => ['zm', 'wt']]),
+        );
+        touch($dir . '/r.json', time() + 1);
+
+        self::assertSame(20, $rootValue(), 're-read after a metadata rewrite');
+    }
+
+    public function testCallTreeCacheKeepsFourReportsAcrossAlternatingCalls(): void
+    {
+        $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0\n0 0 10\n";
+        $dir = sys_get_temp_dir() . '/spx-mcp-tests-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        $reportKeys = ['r1', 'r2', 'r3', 'r4'];
+        foreach ($reportKeys as $reportKey) {
+            file_put_contents(
+                $dir . '/' . $reportKey . '.json',
+                json_encode(['enabled_metrics' => ['wt']]),
+            );
+            file_put_contents($dir . '/' . $reportKey . '.txt.gz', gzencode($report . "\n"));
+        }
+        $this->dirsToRemove[] = $dir;
+
+        $store = new CountingReportStore($dir, new NullLogger());
+        $aggregator = new CallGraphAggregator($store, new NullLogger());
+        $rootValue = fn(string $reportKey): mixed
+            => $aggregator->getAggregatedCallGraph($reportKey, 'wt', 0.0)['root']['value'];
+
+        foreach ($reportKeys as $reportKey) {
+            self::assertSame(10, $rootValue($reportKey));
+        }
+        self::assertSame(4, $store->bodyReads, 'warming parses each report once');
+
+        for ($round = 0; $round < 3; $round++) {
+            foreach ($reportKeys as $reportKey) {
+                self::assertSame(10, $rootValue($reportKey));
+            }
+        }
+        self::assertSame(4, $store->bodyReads, 'alternating calls stay cached');
     }
 
     public function testMetricWithoutUnitIsCounted(): void
@@ -551,5 +607,18 @@ class CallGraphAggregatorTest extends TestCase
             fn(array $child): array => [$child['name'] ?? null, $child['value'] ?? null],
             $node['children'],
         );
+    }
+}
+
+/** Counts body streams so a test can tell a cache hit from a re-parse. */
+final class CountingReportStore extends SpxReportStore
+{
+    public int $bodyReads = 0;
+
+    public function streamReportLines(string $key): \Generator
+    {
+        ++$this->bodyReads;
+
+        return parent::streamReportLines($key);
     }
 }
