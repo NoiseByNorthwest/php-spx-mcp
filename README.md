@@ -112,6 +112,7 @@ Get the aggregated, pruned call graph for a report.
 | `metric` | enum | `wt` | Metric to aggregate (see [Metrics](#metrics)). |
 | `pruning_relative_threshold` | number 0-1 | 0.005 | Nodes below this fraction of the (sub)tree's total metric are dropped. |
 | `root_stack` | string[] | `[]` | Optional call path to **zoom into**, from the outermost frame inward (see below). |
+| `parse_metrics` | string[] | `[]` | Optional metrics to parse and cache with this report; omit to parse all recorded metrics. |
 
 Returns `{ metric, unit, root }`. The root node's value is the sum of the
 top-level calls. Each node gives the metric value and call count of a function
@@ -158,6 +159,7 @@ graph spreads across separate nodes.
 | `report_key` | string | n/a | The report key. |
 | `metric` | enum | `wt` | Metric to aggregate (see [Metrics](#metrics)). |
 | `limit` | int 1-500 | 50 | Maximum number of functions to return, most expensive first. |
+| `parse_metrics` | string[] | `[]` | Optional metrics to parse and cache with this report; omit to parse all recorded metrics. |
 
 Returns `{ metric, unit, functions }`, each function reporting `{ name, file,
 lineNumber, calls, exclusive, exclusiveRelative, inclusive, inclusiveRelative }`.
@@ -179,6 +181,7 @@ a function flagged by `get_flat_profile`.
 | `function` | string | n/a | Function to invert around, as shown in `get_flat_profile` or the call graph. A name matching several functions is rejected. |
 | `metric` | enum | `wt` | Metric to aggregate (see [Metrics](#metrics)). |
 | `pruning_relative_threshold` | number 0-1 | 0.005 | Caller paths below this fraction of the function's total metric are dropped. |
+| `parse_metrics` | string[] | `[]` | Optional metrics to parse and cache with this report; omit to parse all recorded metrics. |
 
 Returns `{ metric, unit, root }`. The inverted root's value equals the
 function's inclusive total from `get_flat_profile`. On a caller node, `value`
@@ -209,9 +212,13 @@ callers of `leaf` are:
 
 The `metric` parameter accepts any of the metrics SPX can emit. Only metrics
 actually recorded in the targeted report are valid; the rest are rejected per
-report. The server parses a report once into a call tree carrying all its
-recorded metrics and caches that tree per report, so querying several metrics
-from one report does not parse it repeatedly.
+report. The server parses a report once into a call tree carrying its recorded
+metrics and caches that tree per report, so querying several metrics from one
+report does not parse it repeatedly. By default every recorded metric is parsed;
+the read tools accept an optional `parse_metrics` list to parse only a subset
+(plus the queried metric) when the cached tree is built, or to add missing
+metrics to it. A later query for an unparsed metric re-parses the report once
+with the union of the old and new metrics.
 
 | Key | Description |
 |---|---|

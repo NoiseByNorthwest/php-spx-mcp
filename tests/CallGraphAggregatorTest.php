@@ -531,6 +531,46 @@ class CallGraphAggregatorTest extends TestCase
         self::assertSame(10, $rootValue('zm'), 'cached');
     }
 
+    public function testParseMetricsHintParsesSubsetAndExtendsByUnion(): void
+    {
+        $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0 0 0\n0 0 %d %d %d";
+        $aggregator = $this->aggregate(sprintf($report, 10, 20, 30), 'wt', ['wt', 'zm', 'ct']);
+        $dir = $this->dirsToRemove[count($this->dirsToRemove) - 1];
+
+        self::assertSame(
+            10,
+            $aggregator->getAggregatedCallGraph(
+                'r',
+                'wt',
+                0.0,
+                parseMetrics: ['wt', 'zm'],
+            )['root']['value'],
+        );
+
+        self::writeEvents($dir, sprintf($report, 11, 22, 33));
+
+        self::assertSame(
+            20,
+            $aggregator->getAggregatedCallGraph('r', 'zm', 0.0)['root']['value'],
+            'zm was in the hinted subset and stays cached',
+        );
+        self::assertSame(
+            33,
+            $aggregator->getAggregatedCallGraph('r', 'ct', 0.0)['root']['value'],
+            'ct was not parsed: union reparse reads the updated report',
+        );
+        self::assertSame(
+            22,
+            $aggregator->getAggregatedCallGraph('r', 'zm', 0.0)['root']['value'],
+            'union reparse now carries zm',
+        );
+        self::assertSame(
+            11,
+            $aggregator->getAggregatedCallGraph('r', 'wt', 0.0)['root']['value'],
+            'union reparse now carries wt',
+        );
+    }
+
     public function testMetricWithoutUnitIsCounted(): void
     {
         $aggregator = $this->aggregate(self::LINEAR_CHAIN_REPORT, 'zmac');

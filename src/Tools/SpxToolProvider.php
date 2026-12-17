@@ -115,6 +115,7 @@ class SpxToolProvider
 
     /**
      * @param list<string> $root_stack
+     * @param list<string> $parse_metrics
      */
     #[McpTool(
         name: 'get_aggregated_call_graph',
@@ -152,15 +153,27 @@ class SpxToolProvider
             items: ['type' => 'string'],
         )]
         array $root_stack = [],
+        #[Schema(
+            description: 'Optional metrics recorded in the report to parse and '
+            . 'cache with this call, so later metric queries on the same report '
+            . 'avoid re-parsing. Omit to parse all recorded metrics.',
+            type: 'array',
+            items: ['type' => 'string'],
+        )]
+        array $parse_metrics = [],
     ): TextContent {
         return self::toJson($this->callGraphAggregator->getAggregatedCallGraph(
             $report_key,
             $metric,
             $pruning_relative_threshold,
             $root_stack,
+            $parse_metrics,
         ));
     }
 
+    /**
+     * @param list<string> $parse_metrics
+     */
     #[McpTool(
         name: 'get_flat_profile',
         description: 'Get the flat profile for a SPX report: per-function metric '
@@ -186,14 +199,26 @@ class SpxToolProvider
             maximum: 500,
         )]
         int $limit = 50,
+        #[Schema(
+            description: 'Optional metrics recorded in the report to parse and '
+            . 'cache with this call, so later metric queries on the same report '
+            . 'avoid re-parsing. Omit to parse all recorded metrics.',
+            type: 'array',
+            items: ['type' => 'string'],
+        )]
+        array $parse_metrics = [],
     ): TextContent {
         return self::toJson($this->callGraphAggregator->getFlatProfile(
             $report_key,
             $metric,
             $limit,
+            $parse_metrics,
         ));
     }
 
+    /**
+     * @param list<string> $parse_metrics
+     */
     #[McpTool(
         name: 'get_callers',
         description: 'Get the inverted (callers) call graph anchored on a function: '
@@ -230,12 +255,21 @@ class SpxToolProvider
             maximum: 1,
         )]
         float $pruning_relative_threshold = 0.005,
+        #[Schema(
+            description: 'Optional metrics recorded in the report to parse and '
+            . 'cache with this call, so later metric queries on the same report '
+            . 'avoid re-parsing. Omit to parse all recorded metrics.',
+            type: 'array',
+            items: ['type' => 'string'],
+        )]
+        array $parse_metrics = [],
     ): TextContent {
         return self::toJson($this->callGraphAggregator->getCallers(
             $report_key,
             $function,
             $metric,
             $pruning_relative_threshold,
+            $parse_metrics,
         ));
     }
 

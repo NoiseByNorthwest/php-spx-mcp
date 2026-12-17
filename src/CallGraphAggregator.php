@@ -76,6 +76,8 @@ class CallGraphAggregator
     /**
      * @param list<string> $rootStack optional path of nested calls to focus on; see
      *                                 {@see self::resolveFocusNode()} for the format
+     * @param list<string> $parseMetrics optional metrics to parse and retain
+     *                                   together with this query
      * @return CallGraph
      */
     public function getAggregatedCallGraph(
@@ -83,9 +85,10 @@ class CallGraphAggregator
         string $metric,
         float $pruningRelativeThreshold,
         array $rootStack = [],
+        array $parseMetrics = [],
     ): array {
         ['root' => $root, 'functions' => $functions, 'metricIdx' => $metricIdx]
-            = $this->loadCallTree($reportKey, $metric);
+            = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         $focus = $this->resolveFocusNode(
             $root,
@@ -131,15 +134,17 @@ class CallGraphAggregator
      * so that a metric able to decrease (e.g. zm when memory is freed) is ranked
      * by the magnitude of each function's effect, not by the net balance.
      *
+     * @param list<string> $parseMetrics optional metrics to parse with the report
      * @return FlatProfile
      */
     public function getFlatProfile(
         string $reportKey,
         string $metric,
         int $limit,
+        array $parseMetrics = [],
     ): array {
         ['root' => $root, 'functions' => $functions, 'metricIdx' => $metricIdx]
-            = $this->loadCallTree($reportKey, $metric);
+            = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         /** @var array<int, array{calls: int, exclusive: int, inclusive: int}> $stats */
         $stats = [];
@@ -205,6 +210,7 @@ class CallGraphAggregator
      * frame of any recursive chain is attributed, so the root value equals that
      * function's inclusive total.
      *
+     * @param list<string> $parseMetrics optional metrics to parse with the report
      * @return CallGraph
      */
     public function getCallers(
@@ -212,13 +218,14 @@ class CallGraphAggregator
         string $function,
         string $metric,
         float $pruningRelativeThreshold,
+        array $parseMetrics = [],
     ): array {
         [
             'root' => $root,
             'functions' => $functions,
             'metrics' => $metrics,
             'metricIdx' => $metricIdx,
-        ] = $this->loadCallTree($reportKey, $metric);
+        ] = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         $targetFnIdx = null;
         foreach ($functions as $fnIdx => $fn) {
@@ -269,10 +276,16 @@ class CallGraphAggregator
     }
 
     /**
-     * Returns the call tree of a report, parsing the report only when it is not
-     * cached. The returned tree carries values for every recorded metric, shared
-     * by all metrics of the report: callers must not modify it.
+     * Returns the call tree of a report, parsing the report only when no suitable
+     * tree is cached. The returned tree carries values for every metric selected
+     * in the parse and is shared: callers must not modify it.
      *
+     * When $parseMetrics is non-empty, the parse carries the metric requested by
+     * this call plus the requested metrics the report records; otherwise all
+     * recorded metrics are parsed. A later query for a metric not in the cached
+     * tree re-parses the union once.
+     *
+     * @param list<string> $parseMetrics
      * @return array{
      *     root: CallNode,
      *     functions: list<FunctionRow>,
@@ -280,33 +293,52 @@ class CallGraphAggregator
      *     metricIdx: int,
      * }
      */
-    private function loadCallTree(string $reportKey, string $metric): array
-    {
+    private function loadCallTree(
+        string $reportKey,
+        string $metric,
+        array $parseMetrics = [],
+    ): array {
         $enabledMetrics = $this->reportStore->getEnabledMetrics($reportKey);
-        $metricColumn = array_search($metric, $enabledMetrics, true);
-        if (false === $metricColumn) {
+        if (false === array_search($metric, $enabledMetrics, true)) {
             throw new \InvalidArgumentException(
                 "Metric '$metric' not recorded in this report. Available: "
                 . implode(', ', $enabledMetrics),
             );
         }
 
+        $hintedMetrics = [] === $parseMetrics
+            ? []
+            : self::selectMetrics($enabledMetrics, $metric, $parseMetrics);
+
         $callTree = $this->callTreeCache[$reportKey] ?? null;
         if (null === $callTree) {
+            $metricsToParse = [] === $hintedMetrics ? $enabledMetrics : $hintedMetrics;
             // Evict before parsing so the incoming tree does not peak on top
             // of a full cache.
             while (count($this->callTreeCache) >= self::CACHE_CAPACITY) {
                 array_shift($this->callTreeCache);
             }
 
-            $callTree = $this->readCallTreeFile(
+            $callTree = $this->readCallTreeForMetrics(
                 $reportKey,
                 $enabledMetrics,
-                array_map(
-                    static fn(int $columnOffset): int => 2 + $columnOffset,
-                    array_keys($enabledMetrics),
-                ),
+                $metricsToParse,
             );
+        } else {
+            $requiredMetrics = [] === $hintedMetrics ? [$metric] : $hintedMetrics;
+            if ([] !== array_diff($requiredMetrics, $callTree['metrics'])) {
+                $metricsToParse = self::selectMetrics(
+                    $enabledMetrics,
+                    $metric,
+                    [...$callTree['metrics'], ...$requiredMetrics],
+                );
+                unset($this->callTreeCache[$reportKey]);
+                $callTree = $this->readCallTreeForMetrics(
+                    $reportKey,
+                    $enabledMetrics,
+                    $metricsToParse,
+                );
+            }
         }
 
         // Most recently used last, so that the first entry is the one to evict.
@@ -321,6 +353,60 @@ class CallGraphAggregator
         }
 
         return $callTree + ['metricIdx' => $metricIdx];
+    }
+
+    /**
+     * Selects the requested metrics the report records, in the report's metric
+     * order, always including $metric.
+     *
+     * @param list<string> $enabledMetrics
+     * @param list<string> $requestedMetrics
+     * @return list<string>
+     */
+    private static function selectMetrics(
+        array $enabledMetrics,
+        string $metric,
+        array $requestedMetrics,
+    ): array {
+        $wanted = [$metric => true];
+        foreach ($requestedMetrics as $requestedMetric) {
+            $wanted[$requestedMetric] = true;
+        }
+
+        $selected = [];
+        foreach ($enabledMetrics as $enabledMetric) {
+            if (isset($wanted[$enabledMetric])) {
+                $selected[] = $enabledMetric;
+            }
+        }
+
+        return $selected;
+    }
+
+    /**
+     * @param list<string> $enabledMetrics
+     * @param list<string> $metrics selected metrics in the report's metric order
+     * @return array{
+     *     root: CallNode,
+     *     functions: list<FunctionRow>,
+     *     metrics: list<string>,
+     * }
+     */
+    private function readCallTreeForMetrics(
+        string $reportKey,
+        array $enabledMetrics,
+        array $metrics,
+    ): array {
+        $columnByMetric = array_flip($enabledMetrics);
+
+        return $this->readCallTreeFile(
+            $reportKey,
+            $metrics,
+            array_map(
+                static fn(string $metricName): int => 2 + $columnByMetric[$metricName],
+                $metrics,
+            ),
+        );
     }
 
     private static function metricUnit(string $metric): string
