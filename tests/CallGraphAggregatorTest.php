@@ -153,9 +153,14 @@ class CallGraphAggregatorTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->dirsToRemove as $dir) {
-            @unlink($dir . '/r.json');
-            @unlink($dir . '/r.txt.gz');
-            rmdir($dir);
+            $files = glob($dir . '/*');
+            if (false !== $files) {
+                foreach ($files as $file) {
+                    @unlink($file);
+                }
+            }
+
+            @rmdir($dir);
         }
     }
 
@@ -442,7 +447,72 @@ class CallGraphAggregatorTest extends TestCase
         self::assertSame(-1000, $callers['root']['value']);
     }
 
-    public function testCallTreeCacheEvictsLeastRecentlyUsed(): void
+    public function testMetricsUseTheirOwnValuesInOneTree(): void
+    {
+        $report = <<<'REPORT'
+            [functions]
+            main.php:1:main
+            main.php:2:leaf
+            [events]
+            0 1 0 0 0
+            1 1 1 2 3
+            1 0 6 8 10
+            0 0 11 13 17
+            REPORT;
+        $aggregator = $this->aggregate($report, 'wt', ['wt', 'zm', 'ct']);
+
+        self::assertSame(11, $aggregator->getAggregatedCallGraph('r', 'wt', 0.0)['root']['value']);
+        self::assertSame(13, $aggregator->getAggregatedCallGraph('r', 'zm', 0.0)['root']['value']);
+        self::assertSame(17, $aggregator->getAggregatedCallGraph('r', 'ct', 0.0)['root']['value']);
+
+        self::assertSame(
+            [['main', 10], ['leaf', 7]],
+            array_map(
+                fn(array $entry): array => [$entry['name'], $entry['exclusive']],
+                $aggregator->getFlatProfile('r', 'ct', 10)['functions'],
+            ),
+        );
+        self::assertSame(6, $aggregator->getCallers('r', 'leaf', 'zm', 0.0)['root']['value']);
+    }
+
+    public function testCallTreeCacheEvictsLeastRecentlyUsedReport(): void
+    {
+        $dir = sys_get_temp_dir() . '/spx-mcp-tests-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        $this->dirsToRemove[] = $dir;
+
+        foreach (['r1' => 10, 'r2' => 20, 'r3' => 30] as $key => $value) {
+            file_put_contents(
+                $dir . '/' . $key . '.json',
+                json_encode(['key' => $key, 'enabled_metrics' => ['wt']]),
+            );
+            file_put_contents(
+                $dir . '/' . $key . '.txt.gz',
+                gzencode("[functions]\nmain.php:1:main\n[events]\n0 1 0\n0 0 $value\n"),
+            );
+        }
+
+        $aggregator = new CallGraphAggregator(new SpxReportStore($dir, new NullLogger()));
+        $rootValue = fn(string $key): mixed
+            => $aggregator->getAggregatedCallGraph($key, 'wt', 0.0)['root']['value'];
+
+        self::assertSame(10, $rootValue('r1'));
+        self::assertSame(20, $rootValue('r2'));
+        file_put_contents(
+            $dir . '/r1.txt.gz',
+            gzencode("[functions]\nmain.php:1:main\n[events]\n0 1 0\n0 0 99\n"),
+        );
+        self::assertSame(10, $rootValue('r1'), 'cached');
+        file_put_contents(
+            $dir . '/r2.txt.gz',
+            gzencode("[functions]\nmain.php:1:main\n[events]\n0 1 0\n0 0 25\n"),
+        );
+        self::assertSame(30, $rootValue('r3'), 'read, evicts r2, the least recently used');
+        self::assertSame(10, $rootValue('r1'), 'still cached');
+        self::assertSame(25, $rootValue('r2'), 'read again');
+    }
+
+    public function testAllMetricsComeFromOneCachedReportParse(): void
     {
         $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0 0 0\n0 0 %d %1\$d %1\$d";
         $aggregator = $this->aggregate(sprintf($report, 10), 'wt', ['wt', 'zm', 'ct']);
@@ -452,13 +522,53 @@ class CallGraphAggregatorTest extends TestCase
 
         self::assertSame(10, $rootValue('wt'));
         self::assertSame(10, $rootValue('zm'));
+        self::assertSame(10, $rootValue('ct'));
 
         self::writeEvents($dir, sprintf($report, 20));
 
         self::assertSame(10, $rootValue('wt'), 'cached');
-        self::assertSame(20, $rootValue('ct'), 'read, evicts zm, the least recently used');
-        self::assertSame(20, $rootValue('zm'), 'read again, evicts wt');
-        self::assertSame(20, $rootValue('wt'), 'read again');
+        self::assertSame(10, $rootValue('ct'), 'cached');
+        self::assertSame(10, $rootValue('zm'), 'cached');
+    }
+
+    public function testParseMetricsHintParsesSubsetAndExtendsByUnion(): void
+    {
+        $report = "[functions]\nmain.php:1:main\n[events]\n0 1 0 0 0\n0 0 %d %d %d";
+        $aggregator = $this->aggregate(sprintf($report, 10, 20, 30), 'wt', ['wt', 'zm', 'ct']);
+        $dir = $this->dirsToRemove[count($this->dirsToRemove) - 1];
+
+        self::assertSame(
+            10,
+            $aggregator->getAggregatedCallGraph(
+                'r',
+                'wt',
+                0.0,
+                parseMetrics: ['wt', 'zm'],
+            )['root']['value'],
+        );
+
+        self::writeEvents($dir, sprintf($report, 11, 22, 33));
+
+        self::assertSame(
+            20,
+            $aggregator->getAggregatedCallGraph('r', 'zm', 0.0)['root']['value'],
+            'zm was in the hinted subset and stays cached',
+        );
+        self::assertSame(
+            33,
+            $aggregator->getAggregatedCallGraph('r', 'ct', 0.0)['root']['value'],
+            'ct was not parsed: union reparse reads the updated report',
+        );
+        self::assertSame(
+            22,
+            $aggregator->getAggregatedCallGraph('r', 'zm', 0.0)['root']['value'],
+            'union reparse now carries zm',
+        );
+        self::assertSame(
+            11,
+            $aggregator->getAggregatedCallGraph('r', 'wt', 0.0)['root']['value'],
+            'union reparse now carries wt',
+        );
     }
 
     public function testMetricWithoutUnitIsCounted(): void

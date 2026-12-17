@@ -47,7 +47,10 @@ class CallGraphAggregator
     /** Synthetic root sentinel; see {@see CallNode::$fnIdx}. */
     private const ROOT_FN_IDX = -1;
 
-    /** Parsed call trees kept in memory, so that drilling into a report parses it once. */
+    /**
+     * Parsed call trees kept in memory per report, so that drilling into a
+     * report parses it once however many metrics are queried.
+     */
     private const CACHE_CAPACITY = 2;
 
     private const METRIC_UNITS = [
@@ -56,7 +59,13 @@ class CallGraphAggregator
         'mor' => 'bytes', 'io' => 'bytes', 'ior' => 'bytes', 'iow' => 'bytes',
     ];
 
-    /** @var array<string, array{root: CallNode, functions: list<FunctionRow>}> */
+    /**
+     * @var array<string, array{
+     *     root: CallNode,
+     *     functions: list<FunctionRow>,
+     *     metrics: list<string>,
+     * }>
+     */
     private array $callTreeCache = [];
 
     public function __construct(
@@ -67,6 +76,8 @@ class CallGraphAggregator
     /**
      * @param list<string> $rootStack optional path of nested calls to focus on; see
      *                                 {@see self::resolveFocusNode()} for the format
+     * @param list<string> $parseMetrics optional metrics to parse and retain
+     *                                   together with this query
      * @return CallGraph
      */
     public function getAggregatedCallGraph(
@@ -74,9 +85,10 @@ class CallGraphAggregator
         string $metric,
         float $pruningRelativeThreshold,
         array $rootStack = [],
+        array $parseMetrics = [],
     ): array {
-        ['root' => $root, 'functions' => $functions]
-            = $this->loadCallTree($reportKey, $metric);
+        ['root' => $root, 'functions' => $functions, 'metricIdx' => $metricIdx]
+            = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         $focus = $this->resolveFocusNode(
             $root,
@@ -85,7 +97,7 @@ class CallGraphAggregator
             $reportKey,
         );
 
-        $base = self::pruningBase($focus);
+        $base = self::pruningBase($focus, $metricIdx);
         if ($base === 0) {
             throw new \RuntimeException(
                 "Metric '$metric' is 0 everywhere under the requested root in "
@@ -103,6 +115,7 @@ class CallGraphAggregator
                 $base,
                 $pruningRelativeThreshold,
                 false,
+                $metricIdx,
             ),
         ];
     }
@@ -121,19 +134,21 @@ class CallGraphAggregator
      * so that a metric able to decrease (e.g. zm when memory is freed) is ranked
      * by the magnitude of each function's effect, not by the net balance.
      *
+     * @param list<string> $parseMetrics optional metrics to parse with the report
      * @return FlatProfile
      */
     public function getFlatProfile(
         string $reportKey,
         string $metric,
         int $limit,
+        array $parseMetrics = [],
     ): array {
-        ['root' => $root, 'functions' => $functions]
-            = $this->loadCallTree($reportKey, $metric);
+        ['root' => $root, 'functions' => $functions, 'metricIdx' => $metricIdx]
+            = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         /** @var array<int, array{calls: int, exclusive: int, inclusive: int}> $stats */
         $stats = [];
-        $this->accumulateFlatStats($root, [], $stats);
+        $this->accumulateFlatStats($root, [], $stats, $metricIdx);
 
         $total = array_sum(
             array_map(fn(array $stat): int => abs($stat['exclusive']), $stats),
@@ -195,6 +210,7 @@ class CallGraphAggregator
      * frame of any recursive chain is attributed, so the root value equals that
      * function's inclusive total.
      *
+     * @param list<string> $parseMetrics optional metrics to parse with the report
      * @return CallGraph
      */
     public function getCallers(
@@ -202,9 +218,14 @@ class CallGraphAggregator
         string $function,
         string $metric,
         float $pruningRelativeThreshold,
+        array $parseMetrics = [],
     ): array {
-        ['root' => $root, 'functions' => $functions]
-            = $this->loadCallTree($reportKey, $metric);
+        [
+            'root' => $root,
+            'functions' => $functions,
+            'metrics' => $metrics,
+            'metricIdx' => $metricIdx,
+        ] = $this->loadCallTree($reportKey, $metric, $parseMetrics);
 
         $targetFnIdx = null;
         foreach ($functions as $fnIdx => $fn) {
@@ -228,10 +249,10 @@ class CallGraphAggregator
             );
         }
 
-        $inverted = new CallNode($targetFnIdx);
-        $this->collectCallers($root, [], $targetFnIdx, $inverted);
+        $inverted = new CallNode($targetFnIdx, count($metrics));
+        $this->collectCallers($root, [], $targetFnIdx, $inverted, $metricIdx);
 
-        $base = self::pruningBase($inverted);
+        $base = self::pruningBase($inverted, $metricIdx);
         if ($base === 0) {
             throw new \RuntimeException(
                 "Function '$function' has a value of 0 for metric '$metric' in "
@@ -249,32 +270,143 @@ class CallGraphAggregator
                 $base,
                 $pruningRelativeThreshold,
                 true,
+                $metricIdx,
             ),
         ];
     }
 
     /**
-     * Returns the call tree of a report for a metric, parsing the report only when
-     * it is not cached. The returned tree is shared: callers must not modify it.
+     * Returns the call tree of a report, parsing the report only when no suitable
+     * tree is cached. The returned tree carries values for every metric selected
+     * in the parse and is shared: callers must not modify it.
      *
-     * @return array{root: CallNode, functions: list<FunctionRow>}
+     * When $parseMetrics is non-empty, the parse carries the metric requested by
+     * this call plus the requested metrics the report records; otherwise all
+     * recorded metrics are parsed. A later query for a metric not in the cached
+     * tree re-parses the union once.
+     *
+     * @param list<string> $parseMetrics
+     * @return array{
+     *     root: CallNode,
+     *     functions: list<FunctionRow>,
+     *     metrics: list<string>,
+     *     metricIdx: int,
+     * }
      */
-    private function loadCallTree(string $reportKey, string $metric): array
-    {
-        $metricIdx = $this->resolveMetricIndex($reportKey, $metric);
-
-        $cacheKey = $reportKey . '/' . $metric;
-        $callTree = $this->callTreeCache[$cacheKey]
-            ?? $this->readCallTreeFile($reportKey, $metricIdx);
-
-        // Most recently used last, so that the first entry is the one to evict.
-        unset($this->callTreeCache[$cacheKey]);
-        $this->callTreeCache[$cacheKey] = $callTree;
-        if (count($this->callTreeCache) > self::CACHE_CAPACITY) {
-            array_shift($this->callTreeCache);
+    private function loadCallTree(
+        string $reportKey,
+        string $metric,
+        array $parseMetrics = [],
+    ): array {
+        $enabledMetrics = $this->reportStore->getEnabledMetrics($reportKey);
+        if (false === array_search($metric, $enabledMetrics, true)) {
+            throw new \InvalidArgumentException(
+                "Metric '$metric' not recorded in this report. Available: "
+                . implode(', ', $enabledMetrics),
+            );
         }
 
-        return $callTree;
+        $hintedMetrics = [] === $parseMetrics
+            ? []
+            : self::selectMetrics($enabledMetrics, $metric, $parseMetrics);
+
+        $callTree = $this->callTreeCache[$reportKey] ?? null;
+        if (null === $callTree) {
+            $metricsToParse = [] === $hintedMetrics ? $enabledMetrics : $hintedMetrics;
+            // Evict before parsing so the incoming tree does not peak on top
+            // of a full cache.
+            while (count($this->callTreeCache) >= self::CACHE_CAPACITY) {
+                array_shift($this->callTreeCache);
+            }
+
+            $callTree = $this->readCallTreeForMetrics(
+                $reportKey,
+                $enabledMetrics,
+                $metricsToParse,
+            );
+        } else {
+            $requiredMetrics = [] === $hintedMetrics ? [$metric] : $hintedMetrics;
+            if ([] !== array_diff($requiredMetrics, $callTree['metrics'])) {
+                $metricsToParse = self::selectMetrics(
+                    $enabledMetrics,
+                    $metric,
+                    [...$callTree['metrics'], ...$requiredMetrics],
+                );
+                unset($this->callTreeCache[$reportKey]);
+                $callTree = $this->readCallTreeForMetrics(
+                    $reportKey,
+                    $enabledMetrics,
+                    $metricsToParse,
+                );
+            }
+        }
+
+        // Most recently used last, so that the first entry is the one to evict.
+        unset($this->callTreeCache[$reportKey]);
+        $this->callTreeCache[$reportKey] = $callTree;
+
+        $metricIdx = array_search($metric, $callTree['metrics'], true);
+        if (false === $metricIdx) {
+            throw new \RuntimeException(
+                "Metric '$metric' is missing from the parsed tree of report '$reportKey'",
+            );
+        }
+
+        return $callTree + ['metricIdx' => $metricIdx];
+    }
+
+    /**
+     * Selects the requested metrics the report records, in the report's metric
+     * order, always including $metric.
+     *
+     * @param list<string> $enabledMetrics
+     * @param list<string> $requestedMetrics
+     * @return list<string>
+     */
+    private static function selectMetrics(
+        array $enabledMetrics,
+        string $metric,
+        array $requestedMetrics,
+    ): array {
+        $wanted = [$metric => true];
+        foreach ($requestedMetrics as $requestedMetric) {
+            $wanted[$requestedMetric] = true;
+        }
+
+        $selected = [];
+        foreach ($enabledMetrics as $enabledMetric) {
+            if (isset($wanted[$enabledMetric])) {
+                $selected[] = $enabledMetric;
+            }
+        }
+
+        return $selected;
+    }
+
+    /**
+     * @param list<string> $enabledMetrics
+     * @param list<string> $metrics selected metrics in the report's metric order
+     * @return array{
+     *     root: CallNode,
+     *     functions: list<FunctionRow>,
+     *     metrics: list<string>,
+     * }
+     */
+    private function readCallTreeForMetrics(
+        string $reportKey,
+        array $enabledMetrics,
+        array $metrics,
+    ): array {
+        $columnByMetric = array_flip($enabledMetrics);
+
+        return $this->readCallTreeFile(
+            $reportKey,
+            $metrics,
+            array_map(
+                static fn(string $metricName): int => 2 + $columnByMetric[$metricName],
+                $metrics,
+            ),
+        );
     }
 
     private static function metricUnit(string $metric): string
@@ -288,11 +420,16 @@ class CallGraphAggregator
      * metrics able to decrease (e.g. zm) meaningful: a child freeing memory under a
      * node with a near-zero net balance is kept, not pruned away.
      */
-    private static function pruningBase(CallNode $node): int
+    private static function pruningBase(CallNode $node, int $metricIdx): int
     {
         return max(
-            abs($node->value),
-            array_sum(array_map(fn(CallNode $child): int => abs($child->value), $node->children)),
+            abs($node->valueAt($metricIdx)),
+            array_sum(
+                array_map(
+                    static fn(CallNode $child): int => abs($child->valueAt($metricIdx)),
+                    $node->children,
+                ),
+            ),
         );
     }
 
@@ -302,37 +439,24 @@ class CallGraphAggregator
      *
      * @return list<CallNode>
      */
-    private static function keptChildren(CallNode $node, float $base, float $threshold): array
-    {
+    private static function keptChildren(
+        CallNode $node,
+        float $base,
+        float $threshold,
+        int $metricIdx,
+    ): array {
         $children = array_values(array_filter(
             $node->children,
-            fn(CallNode $child): bool => abs($child->value) / $base >= $threshold,
+            static fn(CallNode $child): bool
+                => abs($child->valueAt($metricIdx)) / $base >= $threshold,
         ));
         usort(
             $children,
-            fn(CallNode $left, CallNode $right): int => abs($right->value) <=> abs($left->value),
+            static fn(CallNode $left, CallNode $right): int
+                => abs($right->valueAt($metricIdx)) <=> abs($left->valueAt($metricIdx)),
         );
 
         return $children;
-    }
-
-    /**
-     * Resolves a metric name to its column offset within the report's event tuples,
-     * rejecting metrics not actually recorded in the targeted report.
-     */
-    private function resolveMetricIndex(string $reportKey, string $metric): int
-    {
-        $enabledMetrics = $this->reportStore->getEnabledMetrics($reportKey);
-
-        $metricIdx = array_search($metric, $enabledMetrics, true);
-        if ($metricIdx === false) {
-            throw new \InvalidArgumentException(
-                "Metric '$metric' not recorded in this report. Available: "
-                . implode(', ', $enabledMetrics),
-            );
-        }
-
-        return $metricIdx;
     }
 
     /**
@@ -348,11 +472,13 @@ class CallGraphAggregator
         CallNode $node,
         array $ancestorFnIndexes,
         array &$stats,
+        int $metricIdx,
     ): void {
         foreach ($node->children as $child) {
+            $childValue = $child->valueAt($metricIdx);
             $childrenValue = array_sum(
                 array_map(
-                    fn(CallNode $grandChild): int => $grandChild->value,
+                    static fn(CallNode $grandChild): int => $grandChild->valueAt($metricIdx),
                     $child->children,
                 ),
             );
@@ -366,15 +492,16 @@ class CallGraphAggregator
             }
 
             $stats[$child->fnIdx]['calls'] += $child->calls;
-            $stats[$child->fnIdx]['exclusive'] += $child->value - $childrenValue;
+            $stats[$child->fnIdx]['exclusive'] += $childValue - $childrenValue;
             if (!isset($ancestorFnIndexes[$child->fnIdx])) {
-                $stats[$child->fnIdx]['inclusive'] += $child->value;
+                $stats[$child->fnIdx]['inclusive'] += $childValue;
             }
 
             $this->accumulateFlatStats(
                 $child,
                 $ancestorFnIndexes + [$child->fnIdx => true],
                 $stats,
+                $metricIdx,
             );
         }
     }
@@ -391,6 +518,7 @@ class CallGraphAggregator
         array $ancestors,
         int $targetFnIdx,
         CallNode $inverted,
+        int $metricIdx,
     ): void {
         foreach ($node->children as $child) {
             $ancestorIsTarget = false;
@@ -403,18 +531,22 @@ class CallGraphAggregator
             }
 
             if ($child->fnIdx === $targetFnIdx && !$ancestorIsTarget) {
-                $inverted->value += $child->value;
+                $childValue = $child->valueAt($metricIdx);
+                $inverted->addValue($metricIdx, $childValue);
                 $inverted->calls += $child->calls;
 
                 $cursor = $inverted;
                 for ($depth = count($ancestors) - 1; $depth >= 0; $depth--) {
                     $callerFnIdx = $ancestors[$depth]->fnIdx;
                     if (!isset($cursor->children[$callerFnIdx])) {
-                        $cursor->children[$callerFnIdx] = new CallNode($callerFnIdx);
+                        $cursor->children[$callerFnIdx] = new CallNode(
+                            $callerFnIdx,
+                            $inverted->metricCount,
+                        );
                     }
 
                     $cursor = $cursor->children[$callerFnIdx];
-                    $cursor->value += $child->value;
+                    $cursor->addValue($metricIdx, $childValue);
                     $cursor->calls += $child->calls;
                 }
             }
@@ -424,6 +556,7 @@ class CallGraphAggregator
                 [...$ancestors, $child],
                 $targetFnIdx,
                 $inverted,
+                $metricIdx,
             );
         }
     }
@@ -485,20 +618,36 @@ class CallGraphAggregator
     }
 
     /**
-     * Streams the report once, building the {@see CallNode} tree and resolving the
-     * function table. The synthetic root's value is the sum of the top-level calls.
+     * Streams the report once, building the {@see CallNode} tree carrying every
+     * selected metric column and resolving the function table. The synthetic root
+     * holds the sums of the top-level calls per metric.
      *
-     * @return array{root: CallNode, functions: list<FunctionRow>}
+     * @param list<string> $metricNames one name per selected metric, in tree order
+     * @param list<int> $metricColumns event-tuple column offset per selected metric
+     * @return array{
+     *     root: CallNode,
+     *     functions: list<FunctionRow>,
+     *     metrics: list<string>,
+     * }
      */
-    private function readCallTreeFile(string $key, int $metricIdx): array
-    {
+    private function readCallTreeFile(
+        string $key,
+        array $metricNames,
+        array $metricColumns,
+    ): array {
         $reportParser = new SpxReportParser();
         $functions = [];
         $section = null;
 
-        $metricColumn = 2 + $metricIdx;
-        $root = new CallNode(self::ROOT_FN_IDX);
-        $stack = [$root];
+        $metricCount = count($metricColumns);
+        $root = new CallNode(self::ROOT_FN_IDX, $metricCount);
+        /** @var list<array{node: CallNode, metrics: list<int>}> $stack */
+        $stack = [
+            [
+                'node' => $root,
+                'metrics' => array_fill(0, $metricCount, 0),
+            ],
+        ];
 
         foreach ($this->reportStore->streamReportLines($key) as $line) {
             if ($line === '[functions]') {
@@ -523,33 +672,39 @@ class CallGraphAggregator
                 $event = $reportParser->parseEventLine($line);
                 $fnIdx = $event[0];
                 $isStart = $event[1] === 1;
-                if (!isset($event[$metricColumn])) {
-                    throw new \RuntimeException(sprintf(
-                        "Event line in report '%s' has no value for metric column %d",
-                        $key,
-                        $metricColumn,
-                    ));
+
+                /** @var list<int> $metricValues */
+                $metricValues = [];
+                foreach ($metricColumns as $metricColumn) {
+                    if (!isset($event[$metricColumn])) {
+                        throw new \RuntimeException(sprintf(
+                            "Event line in report '%s' has no value for metric column %d",
+                            $key,
+                            $metricColumn,
+                        ));
+                    }
+
+                    $metricValues[] = $event[$metricColumn];
                 }
 
-                $metricValue = $event[$metricColumn];
-
                 if ($isStart) {
-                    $parent = end($stack);
+                    $parent = $stack[count($stack) - 1]['node'];
 
                     if (!isset($parent->children[$fnIdx])) {
-                        $parent->children[$fnIdx] = new CallNode($fnIdx);
+                        $parent->children[$fnIdx] = new CallNode($fnIdx, $metricCount);
                     }
 
                     $child = $parent->children[$fnIdx];
-                    $child->startValue = $metricValue;
                     $child->calls++;
-
-                    $stack[] = $child;
-                } else {
-                    if (count($stack) > 1) {
-                        $node = array_pop($stack);
-                        $node->value += $metricValue - $node->startValue;
+                    $stack[] = ['node' => $child, 'metrics' => $metricValues];
+                } elseif (count($stack) > 1) {
+                    $frame = array_pop($stack);
+                    $deltas = [];
+                    foreach ($metricValues as $metricIdx => $metricValue) {
+                        $deltas[] = $metricValue - $frame['metrics'][$metricIdx];
                     }
+
+                    $frame['node']->addValues($deltas);
                 }
             }
         }
@@ -562,11 +717,20 @@ class CallGraphAggregator
             ));
         }
 
-        $root->value = array_sum(
-            array_map(fn(CallNode $child): int => $child->value, $root->children),
-        );
+        $rootValues = array_fill(0, $metricCount, 0);
+        foreach ($root->children as $child) {
+            for ($metricIdx = 0; $metricIdx < $metricCount; $metricIdx++) {
+                $rootValues[$metricIdx] += $child->valueAt($metricIdx);
+            }
+        }
 
-        return ['root' => $root, 'functions' => $functions];
+        $root->setValues(array_values($rootValues));
+
+        return [
+            'root' => $root,
+            'functions' => $functions,
+            'metrics' => $metricNames,
+        ];
     }
 
     /**
@@ -593,19 +757,22 @@ class CallGraphAggregator
         float $base,
         float $threshold,
         bool $inverted,
+        int $metricIdx,
         array $collapsed = [],
     ): array {
         $deepest = $inverted && $collapsed !== [] ? $collapsed[count($collapsed) - 1] : $node;
 
         $children = [];
-        foreach (self::keptChildren($deepest, $base, $threshold) as $child) {
+        foreach (self::keptChildren($deepest, $base, $threshold, $metricIdx) as $child) {
             $run = [$child];
             while (true) {
                 $last = $run[count($run) - 1];
-                $grandChildren = self::keptChildren($last, $base, $threshold);
+                $grandChildren = self::keptChildren($last, $base, $threshold, $metricIdx);
                 if (
                     count($grandChildren) !== 1
-                    || abs($last->value - $grandChildren[0]->value) >= $threshold * $base
+                    || abs(
+                        $last->valueAt($metricIdx) - $grandChildren[0]->valueAt($metricIdx),
+                    ) >= $threshold * $base
                 ) {
                     break;
                 }
@@ -621,6 +788,7 @@ class CallGraphAggregator
                     $base,
                     $threshold,
                     true,
+                    $metricIdx,
                     array_slice($run, 1),
                 )
                 : $this->nodeToArray(
@@ -630,13 +798,14 @@ class CallGraphAggregator
                     $base,
                     $threshold,
                     false,
+                    $metricIdx,
                     array_slice($run, 0, -1),
                 );
         }
 
         $out = [
             'name'  => $this->functionName($node->fnIdx, $functions, $reportKey),
-            'value' => $node->value,
+            'value' => $node->valueAt($metricIdx),
             'calls' => $node->calls,
         ];
 

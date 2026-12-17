@@ -1767,6 +1767,25 @@ class SpxToolProviderTest extends TestCase
         );
     }
 
+    public function testReadToolAcceptsParseMetricsHint(): void
+    {
+        $provider = self::makeProvider();
+
+        self::assertSame(
+            self::makeAggregator()->getFlatProfile(self::GZ_REPORT_KEY, 'wt', 50),
+            self::decode($provider->getFlatProfile(self::GZ_REPORT_KEY, 'wt', 50, ['wt'])),
+        );
+        self::assertSame(
+            self::makeAggregator()->getAggregatedCallGraph(self::GZ_REPORT_KEY, 'wt', 0.0005),
+            self::decode($provider->getAggregatedCallGraph(
+                self::GZ_REPORT_KEY,
+                'wt',
+                0.0005,
+                parse_metrics: ['wt'],
+            )),
+        );
+    }
+
     private static function skipIfUnreadable(string $reportKey): void
     {
         if ($reportKey === self::ZST_REPORT_KEY && !extension_loaded('zstd')) {
