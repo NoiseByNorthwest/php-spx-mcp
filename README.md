@@ -209,7 +209,9 @@ callers of `leaf` are:
 
 The `metric` parameter accepts any of the metrics SPX can emit. Only metrics
 actually recorded in the targeted report are valid; the rest are rejected per
-report.
+report. The server parses a report once into a call tree carrying all its
+recorded metrics and caches that tree per report, so querying several metrics
+from one report does not parse it repeatedly.
 
 | Key | Description |
 |---|---|
